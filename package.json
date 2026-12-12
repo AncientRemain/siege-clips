@@ -18,7 +18,8 @@
     "build:native": "node tools/build-native.js",
     "installer": "node tools/build-installer.js",
     "release": "node tools/release.js",
-    "sign-compat": "node tools/sign.js compat"
+    "sign-compat": "node tools/sign.js compat",
+    "test:installer": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/test-install.ps1"
   },
   "devDependencies": {
     "@fontsource/roboto": "^5.3.1",

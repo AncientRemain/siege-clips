@@ -268,6 +268,7 @@ node tools/dev-server.js --port 47800      # the UI in a browser with sample cli
 node tools/replay-logs.js                  # replay saved overlay logs and print the highlights found
 .\native\siege-dock.exe --analyze x.png | Out-Host   # what the tab finder sees in a picture of stats.cc
 npm run installer                          # dist\Siege-Clips-Setup-<version>.exe
+npm run test:installer                     # install, self-update and uninstall it in a temp folder
 ```
 
 The installer is built in five steps: the helpers are compiled, FFmpeg is copied from PATH, the
