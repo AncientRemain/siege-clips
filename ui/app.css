@@ -316,9 +316,9 @@ body.embed .player { max-height: calc(100vh - 318px); }
 .kill-main { flex: 1; min-width: 0; }
 .kill-top { display: flex; align-items: center; gap: 10px; }
 .kill-top .victim { min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.kill-top .hs { margin-left: auto; }
+.kill-top .hs:not(.feed) { margin-left: auto; }
 .kill-sub { margin-top: 3px; color: var(--text-3); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.kills .hs { flex: none; color: var(--gold); font-size: 11px; font-weight: 700; letter-spacing: .04em; }
+.kills .hs:not(.feed) { flex: none; color: var(--gold); font-size: 11px; font-weight: 700; letter-spacing: .04em; }
 .kills .mk { width: 22px; flex: none; display: flex; justify-content: center; }
 .kills .mk::before { content: ""; width: 7px; height: 7px; transform: rotate(45deg); background: var(--text-2); }
 .kills .what { flex: 1; min-width: 0; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
