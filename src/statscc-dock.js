@@ -10,7 +10,10 @@
 //
 // Our windows are only ever shown while stats.cc (or the page) is the active window, so they cannot
 // appear over the game. Once shown they stay just above stats.cc and go behind whatever goes in front
-// of it, like a part of the stats.cc window.
+// of it, like a part of the stats.cc window. Both can be activated: Chromium throws away a press on a
+// window that cannot be (it answers WM_MOUSEACTIVATE with MA_NOACTIVATEANDEAT), so a tab made
+// unfocusable never got its clicks. They are only ever shown inactive, so neither takes the focus by
+// itself; a click on the tab activates it like a click on any window.
 //
 // The same helper reports stats.cc's main process (path, start arguments, age) for the ad block, and
 // which of the watched programs (the game, stats.cc) are running, so it runs whenever Siege Clips does.
@@ -202,7 +205,8 @@ class StatsccDock {
       title: 'Siege Clips',
       webPreferences: { preload: this.preload, contextIsolation: true, sandbox: true, backgroundThrottling: false, spellcheck: false },
     };
-    this.tab = new BrowserWindow({ ...common, width: 86, height: 50, focusable: false, backgroundColor: '#0f0f10' });
+    // Focusable, or Windows drops every press on it (see the top of this file).
+    this.tab = new BrowserWindow({ ...common, width: 86, height: 50, focusable: true, backgroundColor: '#0f0f10' });
     this.panel = new BrowserWindow({ ...common, width: 1200, height: 700, focusable: true, backgroundColor: '#19191a' });
     // The helper sizes these windows from outside; lift the fixed size a non-resizable window gets.
     for (const w of [this.tab, this.panel]) {
@@ -325,9 +329,9 @@ class StatsccDock {
   }
 
   // Returns false when the page could not open in stats.cc, so the caller opens the normal window.
-  // The tab never takes the focus, so a click on it can come while another window is in front of
-  // stats.cc: the page and stats.cc are lifted together ("raise"), or the page would open behind
-  // that window and the click would seem to do nothing.
+  // The click made the tab the active window, so Siege Clips may now bring the page forward. A
+  // window can still cover part of stats.cc, so the page and stats.cc are lifted together ("raise"),
+  // or the page could open behind that window and the click would seem to do nothing.
   tabClicked() {
     if (this.pageOpen && this.panelShown && this.alive()) {
       // Clicking the open tab again goes back to the clip list, like stats.cc's own tabs.

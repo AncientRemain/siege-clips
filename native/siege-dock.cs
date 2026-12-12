@@ -163,6 +163,14 @@ class Item
     public bool Box; public int BoxBg, BoxDiff, BoxL, BoxR; // a lighter box behind the label
 }
 
+// A red notification dot on a tab (Live Match while a match is on): its area with a margin for the
+// soft edge, and its full colour.
+class Dot
+{
+    public Rectangle Area;
+    public int Color;
+}
+
 // Where things are, in pixels relative to the stats.cc window rectangle.
 class Layout
 {
@@ -282,7 +290,9 @@ static class Finder
         L.TitleBottom = s1; L.BandTop = bandTop; L.BandBottom = s2; L.ContentTop = s2End + 1; L.BandBg = T;
         L.Scale = bandH / 50.0;
 
-        // Ink per column across the tab bar.
+        // Ink per column across the tab bar. A red dot is not part of a tab's label: counted, it would
+        // push the Clips tab to the right while it shows and hide which tab is open.
+        var dots = RedDots(px, stride, visL, visR, bandTop, s2, L.Scale);
         var ink = new int[w]; var gold = new int[w]; var top = new int[w]; var bot = new int[w];
         for (int x = visL; x < visR; x++)
         {
@@ -291,6 +301,7 @@ static class Finder
             {
                 int c = Px(px, stride, x, y);
                 if (Diff(c, T) <= 40) continue;
+                if (dots.Count > 0 && DotAt(dots, x, y) != null) continue;
                 ink[x]++;
                 if (((c >> 16) & 255) - (c & 255) > 40) gold[x]++;
                 if (y < top[x]) top[x] = y;
@@ -373,7 +384,7 @@ static class Finder
             for (int i = 0; i < L.Items.Count; i++)
                 if (i != L.Active && L.Items[i].Peak != 0 && Lum(L.Items[i].Peak) > best) { best = Lum(L.Items[i].Peak); inactive = L.Items[i].Peak; }
             if (best < 0) inactive = 0xbfbfbf;
-            L.Grey = Grey(px, stride, left, bandTop, L.MaskW, bandH, T, a.Box ? a.BoxBg : T, a.Peak, inactive, a);
+            L.Grey = Grey(px, stride, left, bandTop, L.MaskW, bandH, T, a.Box ? a.BoxBg : T, a.Peak, inactive, a, dots);
         }
         L.Ok = true;
         return L;
@@ -406,12 +417,67 @@ static class Finder
         it.BoxL = bl; it.BoxR = br;
     }
 
+    // Small round blobs of strong red in the tab bar: stats.cc's notification dots. Thin red edges of
+    // text (ClearType) are lines, not blobs, and gold text is not red enough.
+    static List<Dot> RedDots(byte[] px, int stride, int x0, int x1, int y0, int y1, double scale)
+    {
+        var dots = new List<Dot>();
+        int w = x1 - x0, h = y1 - y0;
+        if (w <= 0 || h <= 0) return dots;
+        var red = new bool[w * h];
+        bool any = false;
+        for (int y = y0; y < y1; y++)
+            for (int x = x0; x < x1; x++)
+            {
+                int c = Px(px, stride, x, y);
+                int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+                if (r >= 150 && r - Math.Max(g, b) >= 80) { red[(y - y0) * w + (x - x0)] = true; any = true; }
+            }
+        if (!any) return dots;
+        int minSide = Math.Max(3, (int)Math.Round(4 * scale)), maxSide = Math.Max(8, (int)Math.Round(20 * scale));
+        int margin = Math.Max(2, (int)Math.Round(2 * scale));
+        var stack = new Stack<int>();
+        for (int i = 0; i < red.Length; i++)
+        {
+            if (!red[i]) continue;
+            int minX = int.MaxValue, maxX = -1, minY = int.MaxValue, maxY = -1, best = -1, color = 0;
+            red[i] = false;
+            stack.Push(i);
+            while (stack.Count > 0)
+            {
+                int j = stack.Pop();
+                int jx = j % w, jy = j / w;
+                minX = Math.Min(minX, jx); maxX = Math.Max(maxX, jx); minY = Math.Min(minY, jy); maxY = Math.Max(maxY, jy);
+                int c = Px(px, stride, x0 + jx, y0 + jy);
+                int s = ((c >> 16) & 255) - Math.Max((c >> 8) & 255, c & 255);
+                if (s > best) { best = s; color = c; }
+                if (jx > 0 && red[j - 1]) { red[j - 1] = false; stack.Push(j - 1); }
+                if (jx < w - 1 && red[j + 1]) { red[j + 1] = false; stack.Push(j + 1); }
+                if (jy > 0 && red[j - w]) { red[j - w] = false; stack.Push(j - w); }
+                if (jy < h - 1 && red[j + w]) { red[j + w] = false; stack.Push(j + w); }
+            }
+            int bw = maxX - minX + 1, bh = maxY - minY + 1;
+            if (bw < minSide || bh < minSide || bw > maxSide || bh > maxSide) continue;
+            if (Math.Abs(bw - bh) > Math.Max(2, Math.Min(bw, bh) / 3)) continue; // round, not a bar or a word
+            dots.Add(new Dot { Area = new Rectangle(x0 + minX - margin, y0 + minY - margin, bw + 2 * margin, bh + 2 * margin), Color = color });
+        }
+        return dots;
+    }
+
+    static Dot DotAt(List<Dot> dots, int x, int y)
+    {
+        foreach (var d in dots) if (d.Area.Contains(x, y)) return d;
+        return null;
+    }
+
     // stats.cc's highlighted tab redrawn the way it draws the other tabs, from its own pixels: the
-    // label (icon and text) in their colour on the plain tab bar. A box behind it goes.
-    static Bitmap Grey(byte[] px, int stride, int x0, int y0, int w, int h, int bg, int under, int text, int inactive, Item a)
+    // label (icon and text) in their colour on the plain tab bar. A box behind it goes; a red dot on
+    // it stays.
+    static Bitmap Grey(byte[] px, int stride, int x0, int y0, int w, int h, int bg, int under, int text, int inactive, Item a, List<Dot> dots)
     {
         int bgR = (bg >> 16) & 255, bgG = (bg >> 8) & 255, bgB = bg & 255;
         int gR = (inactive >> 16) & 255, gG = (inactive >> 8) & 255, gB = inactive & 255;
+        int uR = (under >> 16) & 255;
         double lu = Lum(under), span = Math.Max(1, Lum(text) - lu);
         int il = a.L - 2, ir = a.R + 2, it = a.Top - 2, ib = a.Bottom + 2;
         var outBmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
@@ -422,6 +488,25 @@ static class Finder
             for (int x = 0; x < w; x++)
             {
                 int sx = x0 + x, sy = y0 + y;
+                int j = y * d.Stride + x * 4;
+                Dot dot = dots.Count > 0 ? DotAt(dots, sx, sy) : null;
+                if (dot != null)
+                {
+                    int c = Px(px, stride, sx, sy);
+                    int r = (c >> 16) & 255;
+                    if (r - Math.Max((c >> 8) & 255, c & 255) >= 10)
+                    {
+                        // How much of the dot this pixel is (its soft edge is mixed with the box), put
+                        // back onto the plain tab bar.
+                        int dR = (dot.Color >> 16) & 255, dG = (dot.Color >> 8) & 255, dB = dot.Color & 255;
+                        double k = Math.Max(0, Math.Min(1, (double)(r - uR) / Math.Max(1, dR - uR)));
+                        o[j + 2] = (byte)Math.Round(bgR + k * (dR - bgR));
+                        o[j + 1] = (byte)Math.Round(bgG + k * (dG - bgG));
+                        o[j] = (byte)Math.Round(bgB + k * (dB - bgB));
+                        o[j + 3] = 255;
+                        continue;
+                    }
+                }
                 double t = 0;
                 if (sx >= il && sx <= ir && sy >= it && sy <= ib)
                 {
@@ -429,7 +514,6 @@ static class Finder
                     double l = 0.299 * px[i + 2] + 0.587 * px[i + 1] + 0.114 * px[i];
                     t = Math.Max(0, Math.Min(1, (l - lu) / span));
                 }
-                int j = y * d.Stride + x * 4;
                 o[j + 2] = (byte)Math.Round(bgR + t * (gR - bgR));
                 o[j + 1] = (byte)Math.Round(bgG + t * (gG - bgG));
                 o[j] = (byte)Math.Round(bgB + t * (gB - bgB));
