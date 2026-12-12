@@ -43,6 +43,7 @@ function defaults() {
 
     // App
     hotkey: 'F9',
+    openHotkey: 'F10', // opens the Clips page (stats.cc's in-game overlay is drawn inside the game, so no button can go there)
     manualSeconds: 30,
     notify: true,
     launchAtLogin: false,

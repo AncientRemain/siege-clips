@@ -275,7 +275,7 @@ class Core extends EventEmitter {
     if (after.overlayLogDir !== before.overlayLogDir) { this.feed.logDir = after.overlayLogDir; this.feed.lastScan = 0; }
     if (RECORDER_KEYS.some((k) => after[k] !== before[k])) this.recorder.restart();
     if (after.recordWhen !== before.recordWhen) { this.override = null; this.applyRecordPolicy(); }
-    if (after.hotkey !== before.hotkey || after.manualSeconds !== before.manualSeconds) this.emit('hotkey-changed');
+    if (after.hotkey !== before.hotkey || after.openHotkey !== before.openHotkey || after.manualSeconds !== before.manualSeconds) this.emit('hotkey-changed');
     if (after.launchAtLogin !== before.launchAtLogin) this.emit('login-changed');
     if (after.statsccTab !== before.statsccTab) this.emit('dock-changed');
     if (after.statsccAdBlock !== before.statsccAdBlock) this.emit('adblock-changed');
@@ -301,6 +301,8 @@ class Core extends EventEmitter {
       storage: { ...this.library.usage(), limitBytes: s.storageLimitGB > 0 ? s.storageLimitGB * GB : 0, bufferBytes: this.bufferBytes, diskFree: this.diskFree == null ? null : this.diskFree },
       hotkey: s.hotkey,
       hotkeyOk: this.hotkeyOk !== false,
+      openHotkey: s.openHotkey,
+      openHotkeyOk: this.openHotkeyOk !== false,
       manualSeconds: s.manualSeconds,
       statscc: this.platform.statscc ? this.platform.statscc.status() : null,
       update: this.platform.updater ? this.platform.updater.status() : null,

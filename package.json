@@ -1,7 +1,7 @@
 {
   "name": "siege-clips",
   "productName": "Siege Clips",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Saves Rainbow Six Siege kills, multi-kills, aces and clutches as clips, using the stats.cc overlay's live match events. Includes a clip library and editor.",
   "repository": {
     "type": "git",

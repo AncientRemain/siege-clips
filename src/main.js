@@ -23,7 +23,7 @@ let running = null; // the watched programs that run, from the stats.cc helper (
 let tray = null;
 let core = null;
 let quitting = false;
-let registeredHotkey = null;
+let registeredHotkeys = [];
 let updater = null;
 
 if (!app.requestSingleInstanceLock()) {
@@ -280,25 +280,27 @@ function updateTray() {
   ]));
 }
 
+// Two global hotkeys: save the last few seconds, and open the Clips page (also from in game).
 function registerHotkey() {
-  if (registeredHotkey) {
-    try { globalShortcut.unregister(registeredHotkey); } catch {}
-    registeredHotkey = null;
-  }
-  const key = core.s().hotkey;
-  if (!key) return;
-  try {
-    const ok = globalShortcut.register(key, () => {
-      const r = core.clipNow();
-      if (!r.ok) core.log('warn', r.error);
-    });
-    core.hotkeyOk = ok;
-    if (ok) registeredHotkey = key;
-    else core.log('warn', `The hotkey ${key} is in use by another app`);
-  } catch (e) {
-    core.hotkeyOk = false;
-    core.log('warn', `Hotkey ${key} is not valid: ${e.message}`);
-  }
+  for (const k of registeredHotkeys) { try { globalShortcut.unregister(k); } catch {} }
+  registeredHotkeys = [];
+  const s = core.s();
+  const add = (key, okKey, run) => {
+    core[okKey] = true;
+    if (!key) return;
+    if (registeredHotkeys.includes(key)) { core[okKey] = false; core.log('warn', `The hotkey ${key} is set twice`); return; }
+    try {
+      const ok = globalShortcut.register(key, run);
+      core[okKey] = ok;
+      if (ok) registeredHotkeys.push(key);
+      else core.log('warn', `The hotkey ${key} is in use by another app`);
+    } catch (e) {
+      core[okKey] = false;
+      core.log('warn', `Hotkey ${key} is not valid: ${e.message}`);
+    }
+  };
+  add(s.hotkey, 'hotkeyOk', () => { const r = core.clipNow(); if (!r.ok) core.log('warn', r.error); });
+  add(s.openHotkey, 'openHotkeyOk', () => showWindow('#/'));
   updateTray();
 }
 

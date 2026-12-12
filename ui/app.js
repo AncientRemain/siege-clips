@@ -1661,7 +1661,7 @@ function saveSetting(patch) {
   }, 350);
 }
 
-function hotkeyButton(current) {
+function hotkeyButton(current, setting = 'hotkey') {
   const btn = h('button', { class: 'btn mono', style: { minWidth: '120px' } }, current || 'None');
   btn.addEventListener('click', () => {
     btn.textContent = 'Press keys';
@@ -1682,7 +1682,7 @@ function hotkeyButton(current) {
       window.removeEventListener('keydown', onKey, true);
       btn.textContent = v || 'None';
       current = v;
-      saveSetting({ hotkey: v });
+      saveSetting({ [setting]: v });
     };
     window.addEventListener('keydown', onKey, true);
   });
@@ -1969,6 +1969,7 @@ async function renderSettings() {
 
     card('Hotkey',
       row('Save the last few seconds', 'Works in game. Backspace while choosing clears it.', hotkeyButton(s.hotkey)),
+      row('Open the Clips page', 'Works in game too.', hotkeyButton(s.openHotkey, 'openHotkey')),
       row('How many seconds', null, ...num(s.manualSeconds, 5, 120, 5, set('manualSeconds'), 's'))),
 
     card('stats.cc',
