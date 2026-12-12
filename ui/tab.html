@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Clips</title>
+<!-- The Clips tab drawn in the stats.cc tab bar. Sized like stats.cc's own tabs: 14px Roboto, a
+     12px icon, grey, gold while the Clips page is open. -->
+<style>
+  @font-face { font-family: "Roboto"; font-weight: 400; font-display: block; src: url("/ui/fonts/roboto-latin-400-normal.woff2") format("woff2"); }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0f0f10; }
+  body { user-select: none; -webkit-user-select: none; cursor: pointer; }
+  .tab { display: flex; align-items: center; gap: 9px; height: 100%; padding: 0 0 0 15px; box-sizing: border-box; color: #bfbfbf; font: 14px/1 "Roboto", "Segoe UI", sans-serif; white-space: nowrap; }
+  .tab svg { width: 12px; height: 12px; flex: none; fill: currentColor; }
+  body:hover .tab { color: #f2f2f2; }
+  body.active .tab { color: #d9b987; }
+  @media (max-width: 60px) { .tab { justify-content: center; padding: 0; } .tab span { display: none; } }
+</style>
+</head>
+<body>
+  <div class="tab" id="tab">
+    <svg viewBox="0 0 12 12" aria-hidden="true"><path fill-rule="evenodd" d="M1.5 1h9A1.5 1.5 0 0 1 12 2.5v7A1.5 1.5 0 0 1 10.5 11h-9A1.5 1.5 0 0 1 0 9.5v-7A1.5 1.5 0 0 1 1.5 1zM1 3h1.5v1.5H1zm0 2.75h1.5v1.5H1zM1 8.5h1.5V10H1zM9.5 3H11v1.5H9.5zm0 2.75H11v1.5H9.5zm0 2.75H11V10H9.5zM4.75 3.6v4.8L8.25 6z"/></svg>
+    <span>Clips</span>
+  </div>
+  <script>
+    'use strict';
+    document.body.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      if (window.native && window.native.dockClick) window.native.dockClick();
+    });
+    if (window.native && window.native.onDock) {
+      window.native.onDock((s) => { document.body.classList.toggle('active', !!(s && s.active)); });
+    }
+  </script>
+</body>
+</html>

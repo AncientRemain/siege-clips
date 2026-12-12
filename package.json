@@ -1,0 +1,72 @@
+{
+  "name": "siege-clips",
+  "productName": "Siege Clips",
+  "version": "1.3.0",
+  "description": "Saves Rainbow Six Siege kills, multi-kills, aces and clutches as clips, using the stats.cc overlay's live match events. Includes a clip library and editor.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AncientRemain/siege-clips.git"
+  },
+  "homepage": "https://github.com/AncientRemain/siege-clips",
+  "main": "src/main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dev": "node tools/dev-server.js",
+    "test": "node --test \"test/*.test.js\"",
+    "icons": "node tools/make-icon.js",
+    "build:native": "node tools/build-native.js",
+    "installer": "node tools/build-installer.js",
+    "release": "node tools/release.js",
+    "sign-compat": "node tools/sign.js compat"
+  },
+  "devDependencies": {
+    "@fontsource/roboto": "^5.3.1",
+    "@fontsource/roboto-mono": "^5.3.1",
+    "electron": "45.3.4",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "local.siegeclips.app",
+    "productName": "Siege Clips",
+    "electronDist": "node_modules/electron/dist",
+    "electronLanguages": [
+      "en-US"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "ui/**/*",
+      "assets/**/*",
+      "native/*.exe",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "native/*.exe"
+    ],
+    "extraResources": [
+      {
+        "from": "build/resources",
+        "to": ".",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "dir",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "publish": null
+  }
+}

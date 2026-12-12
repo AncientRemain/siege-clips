@@ -1,0 +1,10 @@
+node_modules/
+dist/
+build/
+launcher/obj/
+launcher/dist/
+native/*.exe
+*.log
+
+# The release signing key lives outside the project; never commit a key
+*.pem
