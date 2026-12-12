@@ -76,12 +76,15 @@ function request(method, url, { body, file, contentType } = {}) {
       });
     });
     req.on('error', reject);
+    // A connection with no traffic for 2 minutes is treated as dropped (slow links can stall).
+    req.setTimeout(120000, () => req.destroy(new Error('no traffic for 2 minutes')));
     if (data) req.end(data);
     else if (file) {
       const size = fs.statSync(file).size;
       let sent = 0;
       let shown = 0;
       const rs = fs.createReadStream(file);
+      req.on('error', () => rs.destroy());
       rs.on('data', (c) => {
         sent += c.length;
         const pct = Math.floor((sent / size) * 100);
@@ -91,6 +94,29 @@ function request(method, url, { body, file, contentType } = {}) {
       rs.pipe(req);
     } else req.end();
   });
+}
+
+// Uploads one file to the draft release, trying again when the upload drops (a slow or flaky
+// connection can stall long enough for GitHub to give up). Returns null, or why it failed.
+async function upload(api, relId, uploadBase, file, type) {
+  const name = path.basename(file);
+  let last = '';
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    process.stdout.write(`Uploading ${name}${attempt > 1 ? ` (try ${attempt} of 4)` : ''}`);
+    let up;
+    try { up = await request('POST', `${uploadBase}?name=${encodeURIComponent(name)}`, { file, contentType: type }); }
+    catch (e) { up = { status: 0, text: e.message }; }
+    if (up.status === 201) return null;
+    last = `${up.status || 'connection lost'}: ${String(up.text).slice(0, 160)}`;
+    process.stdout.write(`\n  dropped (${last})\n`);
+    // A dropped upload can leave a half file under the same name: remove it before trying again.
+    try {
+      const assets = await request('GET', `${api}/releases/${relId}/assets?per_page=100`);
+      for (const a of assets.json || []) if (a.name === name) await request('DELETE', `${api}/releases/assets/${a.id}`);
+    } catch { /* the next try reports it */ }
+    await new Promise((res) => setTimeout(res, 5000 * attempt));
+  }
+  return last;
 }
 
 // GET with redirects, no sign-in: what an installed copy sees.
@@ -176,11 +202,10 @@ const FOOTER = [
   if (rel.status !== 201) fail(`Could not make the release: ${rel.status} ${rel.text.slice(0, 300)}`);
   const uploadBase = rel.json.upload_url.replace(/\{.*\}$/, '');
   for (const [file, type] of [[INSTALLER, 'application/vnd.microsoft.portable-executable'], [FEED, 'application/json']]) {
-    process.stdout.write(`Uploading ${path.basename(file)}`);
-    const up = await request('POST', `${uploadBase}?name=${encodeURIComponent(path.basename(file))}`, { file, contentType: type });
-    if (up.status !== 201) {
+    const why = await upload(api, rel.json.id, uploadBase, file, type);
+    if (why) {
       await request('DELETE', `${api}/releases/${rel.json.id}`);
-      fail(`Upload failed (${up.status} ${up.text.slice(0, 200)}). The unfinished release was removed; run this again.`);
+      fail(`Upload of ${path.basename(file)} failed 4 times (${why}). The unfinished release was removed; run this again.`);
     }
   }
   const pub = await request('PATCH', `${api}/releases/${rel.json.id}`, { body: { draft: false, make_latest: 'true' } });
