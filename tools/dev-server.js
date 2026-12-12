@@ -93,10 +93,25 @@ function anonymize(h) {
   return { ...h, kills, markers, hits, player: { ...h.player, name: 'You' } };
 }
 
-async function encodeSample(file, seconds, ffmpeg) {
+// Sample footage: a dark grey scene with blocks that move and the time in the corner, so the pages
+// show a picture with a game's tones rather than colour bars. Each sample gets its own tint and layout.
+const TINTS = ['0x2b3038', '0x33302a', '0x2a3330', '0x2f2b33', '0x30302c', '0x2a2f36'];
+const FONT = 'C:/Windows/Fonts/consola.ttf';
+function sceneFilter(seconds, i) {
+  const d = seconds.toFixed(2);
+  const text = fs.existsSync(FONT) ? `,drawtext=fontfile='${FONT.replace(':', '\\:')}':text='%{pts\\:hms}':x=40:y=36:fontsize=34:fontcolor=0xcfcfcf` : '';
+  return `color=c=${TINTS[i % TINTS.length]}:s=1280x720:r=60:d=${d},`
+    + `drawbox=x=${(80 + i * 197) % 900}:y=250:w=260:h=190:color=0x24272d:t=fill,`
+    + `drawbox=x=${(700 + i * 113) % 1000}:y=170:w=170:h=270:color=0x383d46:t=fill,`
+    + 'drawbox=x=0:y=440:w=1280:h=280:color=0x1c1e22:t=fill[bg];'
+    + `color=c=0x8d939c:s=110x210:r=60:d=${d}[a];color=c=0x59606b:s=64x124:r=60:d=${d}[b];`
+    + `[bg][a]overlay=x='585+440*sin(t*0.6+${i})':y=232[s1];[s1][b]overlay=x='300+250*sin(t*0.27+${i * 2})':y=318${text}[v]`;
+}
+
+async function encodeSample(file, seconds, ffmpeg, i = 0) {
   const common = ['-y', '-hide_banner', '-loglevel', 'error',
-    '-f', 'lavfi', '-i', `testsrc=size=1280x720:rate=60:duration=${seconds.toFixed(2)}`,
-    '-f', 'lavfi', '-i', `sine=frequency=330:sample_rate=48000:duration=${seconds.toFixed(2)}`];
+    '-f', 'lavfi', '-i', `sine=frequency=330:sample_rate=48000:duration=${seconds.toFixed(2)}`,
+    '-filter_complex', sceneFilter(seconds, i), '-map', '[v]', '-map', '0:a'];
   const tail = ['-c:a', 'aac', '-b:a', '128k', '-shortest', '-movflags', '+faststart', file];
   try {
     await run(ffmpeg, [...common, '-c:v', 'h264_nvenc', '-preset', 'p4', '-cq', '28', '-pix_fmt', 'yuv420p', ...tail], { timeoutMs: 120000 });
@@ -129,7 +144,7 @@ async function makeSamples(clipsDir, n, ffmpeg) {
     const name = safeName(`${stamp(when)} ${h.title}${h.match && h.match.map ? ` ${h.match.map}` : ''}`.replace(/·/g, '-'));
     let file = path.join(clipsDir, `${name}.mp4`);
     for (let i = 2; fs.existsSync(file); i++) file = path.join(clipsDir, `${name} (${i}).mp4`);
-    await encodeSample(file, duration, ffmpeg);
+    await encodeSample(file, duration, ffmpeg, made);
     const markers = placeMarkers(h.markers || [], h.spans).map((mk) => ({
       at: mk.at, type: mk.type, label: markerLabel(mk), headshot: mk.kill ? !!mk.kill.headshot : undefined,
     }));

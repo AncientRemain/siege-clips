@@ -290,8 +290,7 @@ class StatsccDock {
       this.panelShown = true;
       this.send('panel 1');
     } else if (!page && this.panelShown) {
-      this.panel.hide();
-      this.panelShown = false;
+      this.hidePanel();
       this.send('panel 0');
     }
     this.sendTabState();
@@ -343,10 +342,18 @@ class StatsccDock {
     return this.openPage(null, { raise: true });
   }
 
+  // The page never learns by itself that it was hidden: with background throttling off, Electron keeps
+  // it "visible". So it is told, and stops a clip that is playing instead of going on behind stats.cc.
+  hidePanel() {
+    this.panel.hide();
+    this.panelShown = false;
+    if (!this.panel.webContents.isDestroyed()) this.panel.webContents.send('dock', { shown: false });
+  }
+
   close() {
     if (!this.pageOpen) return;
     this.pageOpen = false;
-    if (this.panelShown && this.alive()) this.panel.hide();
+    if (this.panelShown && this.alive()) this.hidePanel();
     this.panelShown = false;
     this.send('panel 0');
     this.sendTabState();

@@ -48,6 +48,13 @@ const ICONS = {
   alert: '<path d="M12 4l9 16H3z"/><path d="M12 10v4.5M12 17.5v.01"/>',
   repeat: '<path d="M17 3l3 3-3 3"/><path d="M4 11V9a3 3 0 0 1 3-3h13M7 21l-3-3 3-3"/><path d="M20 13v2a3 3 0 0 1-3 3H4"/>',
   heart: '<path d="M12 19.5s-7.5-4.6-7.5-10.2A4.1 4.1 0 0 1 12 7a4.1 4.1 0 0 1 7.5 2.3c0 5.6-7.5 10.2-7.5 10.2z"/>',
+  fwd: '<path d="M9.5 6l6 6-6 6"/>',
+  prev: '<path d="M6.5 5.5v13"/><path d="M18 6.5v11l-8-5.5z"/>',
+  next: '<path d="M17.5 5.5v13"/><path d="M6 6.5v11l8-5.5z"/>',
+  volume: '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9.2a4 4 0 0 1 0 5.6M18.2 6.6a7.7 7.7 0 0 1 0 10.8"/>',
+  mute: '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
+  shrink: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
 };
 const iconHtml = (name) => `<svg class="i" viewBox="0 0 24 24">${ICONS[name] || ''}</svg>`;
 function ic(name) {
@@ -300,17 +307,26 @@ function renderStatus() {
 }
 
 // ---------------------------------------------------------------- render
+// The library keeps its place: coming back from a clip scrolls to where you left it.
+let lastView = null;
+let libraryScroll = 0;
 function render() {
   if (cleanup) { try { cleanup(); } catch {} cleanup = null; }
+  if (stopPreview) stopPreview();
   hideTip();
   const r = route();
+  if (lastView === 'clips') libraryScroll = scroller.scrollTop;
   renderHead();
   scroller.scrollTop = 0;
   if (r.view === 'clip') renderClip(r.arg);
   else if (r.view === 'montage') renderMontage();
   else if (r.view === 'live') renderLive();
   else if (r.view === 'settings') renderSettings();
-  else renderLibrary();
+  else {
+    renderLibrary();
+    if (lastView === 'clip' || lastView === 'montage') scroller.scrollTop = libraryScroll;
+  }
+  lastView = r.view;
 }
 
 function statusBanner() {
@@ -366,9 +382,9 @@ function renderLibrary() {
   fill(main,
     statusBanner(),
     h('div', { class: 'toolbar card' },
-      h('div', { class: 'tb-row' }, h('div', { class: 'seg', id: 'filter-seg' })),
+      h('div', { class: 'tb-row' }, h('div', { class: 'chips', id: 'filter-seg' })),
       h('div', { class: 'tb-row' },
-      search,
+      h('label', { class: 'search' }, ic('search'), search),
       select(S.map, [['', 'All maps'], ...maps.map((m) => [m, m])], (v) => { S.map = v; drawGrid(); }),
       select(S.op, [['', 'All operators'], ...ops.map((o) => [o, o])], (v) => { S.op = v; drawGrid(); }),
       select(S.weapon, [['', 'All weapons'], ...weapons.map((w) => [w, w])], (v) => { S.weapon = v; drawGrid(); }),
@@ -415,9 +431,58 @@ function drawUsage() {
   el.textContent = `${fmtSize(clipsBytes())}${lim ? ` of ${lim / GIB} GB` : ''}`;
 }
 
+// A muted look at a clip while the pointer rests on its card, from just before its first kill.
+let stopPreview = null;
+function firstMomentAt(c) {
+  const m = (c.markers || []).find((x) => x.type === 'kill' || x.type === 'headshot') || (c.markers || [])[0];
+  return m ? m.at : 0;
+}
+function hoverPreview(card, c) {
+  const thumb = card.querySelector('.thumb');
+  let timer = 0;
+  let raf = 0;
+  let v = null;
+  const bar = h('span', { class: 'pv-bar' });
+  const stop = () => {
+    clearTimeout(timer);
+    cancelAnimationFrame(raf);
+    if (v) { v.pause(); v.removeAttribute('src'); v.load(); v.remove(); v = null; }
+    bar.remove();
+    thumb.classList.remove('previewing');
+    if (stopPreview === stop) stopPreview = null;
+  };
+  card.addEventListener('mouseenter', () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (stopPreview) stopPreview();
+      stopPreview = stop;
+      v = h('video', { preload: 'auto', playsinline: true });
+      v.muted = true;
+      v.loop = true;
+      v.addEventListener('loadedmetadata', () => {
+        v.currentTime = Math.max(0, Math.min(firstMomentAt(c) - 1.5, v.duration - 1));
+        v.play().catch(() => {});
+      }, { once: true });
+      v.addEventListener('playing', () => thumb.classList.add('previewing'), { once: true });
+      v.src = mediaUrl(c);
+      const img = thumb.querySelector('img');
+      if (img) img.after(v); else thumb.prepend(v);
+      thumb.append(bar);
+      const tick = () => {
+        if (!v) return;
+        bar.style.width = `${(v.currentTime / (v.duration || c.duration || 1)) * 100}%`;
+        raf = requestAnimationFrame(tick);
+      };
+      raf = requestAnimationFrame(tick);
+    }, 350);
+  });
+  card.addEventListener('mouseleave', stop);
+}
+
 function drawGrid() {
   const slot = document.getElementById('grid-slot');
   if (!slot) return;
+  if (stopPreview) stopPreview();
   drawFilters();
   drawUsage();
   const list = filteredClips();
@@ -444,7 +509,7 @@ function drawGrid() {
   const card = (c) => {
     const sel = S.selected.has(c.id);
     const t = thumbUrl(c);
-    return h('div', {
+    const el = h('div', {
       class: `clip${sel ? ' sel' : ''}`, tabindex: 0, draggable: 'true', title: c.title,
       ondragstart: (e) => { if (window.native) { e.preventDefault(); window.native.dragClip(c.id); } },
       onclick: (e) => {
@@ -460,8 +525,10 @@ function drawGrid() {
       h('span', { class: 'pick', html: sel ? iconHtml('check') : '', title: 'Select', onclick: (e) => { e.stopPropagation(); toggleSel(c.id); } })),
     h('div', { class: 'clip-body' },
       h('div', { class: 'clip-title' }, h('b', null, c.title), h('span', { class: 'when' }, fmtClock(c.recordedAt || c.createdAt))),
-      h('div', { class: 'clip-meta' }, cardMeta(c) || '\u00a0')),
+      h('div', { class: 'card-meta' }, cardMeta(c) || '\u00a0')),
     cardStrip(c));
+    hoverPreview(el, c);
+    return el;
   };
   const grouped = S.sort === 'new' || S.sort === 'old';
   if (!grouped) {
@@ -564,8 +631,37 @@ function figure(counts, kill, tip) {
   }
   return svg;
 }
-// One figure with its caption and the hit counts for head, body and legs beside it.
-function figureSide(label, note, list, kill, unknownBody) {
+// The people in a list of hits, most damage first: who you hit (key 'to') or who hit you (key 'from').
+function peopleIn(list, key) {
+  const m = new Map();
+  for (const x of list) {
+    const id = x[key];
+    if (id == null) continue;
+    const p = m.get(id) || { name: null, op: null, n: 0, dmg: 0, dead: false, down: false };
+    p.name = p.name || (key === 'to' ? x.toName : x.fromName);
+    p.op = p.op || (key === 'to' ? x.toOperator : x.fromOperator);
+    p.n += 1;
+    p.dmg += x.amount || 0;
+    if (x.state === 'dead' || (x.hp <= 0 && x.state !== 'downed')) p.dead = true;
+    else if (x.state === 'downed') p.down = true;
+    m.set(id, p);
+  }
+  return [...m.values()].sort((a, b) => b.dmg - a.dmg);
+}
+function peopleList(people, dealt) {
+  if (!people.length) return null;
+  return h('div', { class: 'people' }, people.slice(0, 5).map((p) => {
+    const icon = opIcon(p.op);
+    const res = p.dead ? (dealt ? 'Killed' : 'Killed you') : p.down ? 'Down' : '';
+    return h('div', { class: 'pp', title: `${p.name || p.op || 'Unknown'}: ${p.n} hit${p.n === 1 ? '' : 's'}, ${Math.round(p.dmg)} damage` },
+      icon,
+      h('span', { class: 'pp-name' }, p.name || p.op || 'Unknown'),
+      h('span', { class: `pp-res${p.dead && !dealt ? ' bad' : ''}` }, res),
+      h('span', { class: 'pp-dmg num' }, Math.round(p.dmg)));
+  }));
+}
+// One figure with its caption, the hit counts for head, body and legs beside it, and who it was.
+function figureSide(label, note, list, kill, unknownBody, people) {
   const n = partCounts(list);
   const groups = [['Head', n.head], ['Body', n.neck + n.torso + n.larm + n.rarm], ['Legs', n.lleg + n.rleg]];
   const tip = (part, k) => `${PART_NAME[part]}: ${k} hit${k === 1 ? '' : 's'}${kill.has(part) ? ', killing hit' : ''}`;
@@ -575,7 +671,8 @@ function figureSide(label, note, list, kill, unknownBody) {
       h('div', { class: 'fig-counts' }, groups.map(([name, v], i) => {
         const unknown = unknownBody && i > 0;
         return h('div', { class: `fig-n${v || unknown ? '' : ' zero'}` }, h('b', { class: 'num' }, unknown ? '–' : String(v)), h('span', null, name));
-      }))),
+      })),
+      people || null),
     n.other ? h('div', { class: 'fig-foot' }, `+${n.other} from gadgets or explosions`) : null);
 }
 // Where your hits landed and where you were hit, like stats.cc's after-match report. Clips from
@@ -592,16 +689,18 @@ function hitsCard(c) {
     const dmg = (l) => `${Math.round(l.reduce((a, x) => a + (x.amount || 0), 0))} dmg`;
     const fatal = taken.filter((x) => x.state === 'dead' || (x.hp <= 0 && x.state !== 'downed'));
     const diedTo = new Set(fatal.map((x) => ZONE_PART[x.zone]).filter(Boolean));
-    return h('div', { class: 'card' },
+    // A kill by a gadget may not be in the hits: the kills say who died.
+    const killedNames = new Set(kills.map((k) => k.victim).filter(Boolean));
+    return h('div', { class: 'card hits-card' },
       h('div', { class: 'card-head' }, 'Hits', h('span', { class: 'sub' }, dealt.length), legend),
       h('div', { class: 'hits-body' },
-        figureSide('You hit', dmg(dealt), dealt, killParts),
-        figureSide('Hit you', dmg(taken), taken, diedTo)));
+        figureSide('You hit', dmg(dealt), dealt, killParts, false, peopleList(peopleIn(dealt, 'to').map((p) => (killedNames.has(p.name) ? { ...p, dead: true } : p)), true)),
+        figureSide('Hit you', dmg(taken), taken, diedTo, false, peopleList(peopleIn(taken, 'from'), false))));
   }
   if (!kills.length) return null;
   const known = kills.filter(killZone);
   const onlyHeads = !kills.some((k) => k.hitZone);
-  return h('div', { class: 'card' },
+  return h('div', { class: 'card hits-card' },
     h('div', { class: 'card-head' }, 'Killing hits', h('span', { class: 'sub' }, kills.length), legend),
     h('div', { class: 'hits-body one' },
       figureSide('Your kills', onlyHeads ? `${known.length} of ${kills.length} headshot${kills.length === 1 ? '' : 's'}` : null,
@@ -609,33 +708,53 @@ function hitsCard(c) {
       onlyHeads ? h('div', { class: 'fig-foot' }, 'Only headshots were saved for this clip.') : null));
 }
 
+const SIDE_NAMES = { attacker: 'Attack', defender: 'Defense' };
+const MOMENT_NAMES = { clutch: 'Clutch', plant: 'Defuser planted', defuse: 'Defuser disabled', death: 'Died', manual: 'Saved with the hotkey', kill: 'Kill', headshot: 'Headshot' };
+// A marker's own label, unless it is only its type (hotkey clips have 'manual').
+const momentName = (m) => (m.label && m.label !== m.type ? m.label : MOMENT_NAMES[m.type] || m.type);
+// Resolves when the element fires the event, or after ms in any case.
+function once(el, ev, ms) {
+  return new Promise((resolve) => {
+    const done = () => { clearTimeout(t); el.removeEventListener(ev, done); resolve(); };
+    const t = setTimeout(done, ms);
+    el.addEventListener(ev, done);
+  });
+}
+
 function renderClip(id) {
   const c = S.clips.find((x) => x.id === id);
   if (!c) {
-    fill(main, h('div', { class: 'row-head' }, backBtn()), h('div', { class: 'empty card' }, h('h3', null, 'Clip not found'), h('p', null, 'It may have been deleted.')));
+    fill(main, h('div', { class: 'clip-top' }, backBtn()), h('div', { class: 'empty card' }, h('h3', null, 'Clip not found'), h('p', null, 'It may have been deleted.')));
     return;
   }
+  const D = Math.max(0.1, c.duration || 0);
   const E = {
-    in: 0, out: c.duration, format: 'original', cropX: 0.5, resolution: 0, fps: 0, speed: 1, volume: 1, mute: false,
-    maxSizeMB: 0, fade: false, name: c.kind === 'auto' || c.kind === 'manual' ? `${c.title} edit` : c.title, jobId: null, loop: true,
+    in: 0, out: D, format: 'original', cropX: 0.5, resolution: 0, fps: 0, speed: 1, volume: 1, mute: false,
+    maxSizeMB: 0, fade: false, name: c.kind === 'auto' || c.kind === 'manual' ? `${c.title} edit` : c.title, jobId: null,
+    loop: localStorage.getItem('sc-loop') !== '0',
   };
+
+  // The clips before and after this one, in the library's current order and filter.
+  let order = filteredClips();
+  if (!order.some((x) => x.id === c.id)) order = S.clips.slice().sort((a, b) => (b.recordedAt || b.createdAt) - (a.recordedAt || a.createdAt));
+  const pos = order.findIndex((x) => x.id === c.id);
+  const prevClip = pos > 0 ? order[pos - 1] : null;
+  const nextClip = pos >= 0 && pos < order.length - 1 ? order[pos + 1] : null;
+  const goClip = (x) => { if (x) location.hash = `#/clip/${x.id}`; };
+
+  // ---- player
   const video = h('video', { src: mediaUrl(c), preload: 'auto', playsinline: true });
-  const shadeL = h('div', { class: 'crop-shade', style: { left: 0 } });
-  const shadeR = h('div', { class: 'crop-shade', style: { right: 0 } });
+  loadVolume(video);
+  const cropL = h('div', { class: 'crop-shade', style: { left: 0 } });
+  const cropR = h('div', { class: 'crop-shade', style: { right: 0 } });
   const box = h('div', { class: 'crop-box' });
-  const cropLayer = h('div', { hidden: true }, shadeL, shadeR, box);
+  const cropLayer = h('div', { hidden: true }, cropL, cropR, box);
   // Enemy health: the enemy you are fighting, from the round's damage log.
   const hits = (c.hits || []).slice().sort((a, b) => a.at - b.at);
   const hudEls = { op: h('span', { class: 'hud-op' }), name: h('span', { class: 'hud-name' }), hp: h('span', { class: 'hud-hp' }), fill: h('div', { class: 'hud-fill' }), last: h('div', { class: 'hud-last' }) };
   const hud = h('div', { class: 'hud', hidden: true }, hudEls.op,
     h('div', { class: 'hud-main' }, h('div', { class: 'hud-top' }, hudEls.name, hudEls.hp), h('div', { class: 'hud-bar' }, hudEls.fill), hudEls.last));
   let hudShow = hits.length > 0 && localStorage.getItem('sc-hud') !== '0';
-  const hudBtn = h('button', { class: `btn icon${hudShow ? ' pressed' : ''}`, title: 'Enemy health', hidden: !hits.length, onclick: () => {
-    hudShow = !hudShow;
-    localStorage.setItem('sc-hud', hudShow ? '1' : '0');
-    hudBtn.classList.toggle('pressed', hudShow);
-    drawHud();
-  } }, ic('heart'));
   const enemyHit = (x) => x.toMe && !x.byMe && x.fromEnemy !== false && x.from != null;
   const people = new Map(); // id -> { name, op, max }
   for (const x of hits) {
@@ -648,18 +767,18 @@ function renderClip(id) {
     }
   }
   function engagedAt(t) {
-    let id = null;
+    let who = null;
     let since = -Infinity;
     for (const x of hits) {
       if (x.at > t) break;
-      if (x.byMe && !x.toMe) { id = x.to; since = x.at; } else if (enemyHit(x)) { id = x.from; since = x.at; }
+      if (x.byMe && !x.toMe) { who = x.to; since = x.at; } else if (enemyHit(x)) { who = x.from; since = x.at; }
     }
-    if (id == null) return null;
+    if (who == null) return null;
     let last = null;
-    for (const x of hits) { if (x.at > t) break; if (!x.toMe && x.to === id) last = x; }
+    for (const x of hits) { if (x.at > t) break; if (!x.toMe && x.to === who) last = x; }
     const dead = !!last && (last.state === 'dead' || (last.hp <= 0 && last.state !== 'downed'));
     if (dead ? t - last.at > 2.5 : t - Math.max(since, last ? last.at : -Infinity) > 6) return null;
-    return { id, last, dead, down: !!last && last.state === 'downed' };
+    return { id: who, last, dead, down: !!last && last.state === 'downed' };
   }
   let hudKey = '';
   function drawHud() {
@@ -687,55 +806,174 @@ function renderClip(id) {
       ? `−${Math.round(e.last.amount)}${z ? ` ${z}` : ''}${e.last.byMe ? '' : e.last.fromName ? ` · ${e.last.fromName}` : ''}`
       : '';
   }
-  const player = h('div', { class: 'player' }, video, cropLayer, hud);
-  const playBtn = h('button', { class: 'btn icon', title: 'Play (Space)', onclick: () => togglePlay() }, ic('play'));
-  const timeEl = h('span', { class: 'time num' }, `${fmtTime(0)} / ${fmtTime(c.duration)}`);
-  const loopBtn = h('button', { class: 'btn icon pressed', title: 'Loop the trimmed part', onclick: () => { E.loop = !E.loop; loopBtn.classList.toggle('pressed', E.loop); } }, ic('repeat'));
+  const bigPlay = h('div', { class: 'big-play', html: iconHtml('play') });
+  const player = h('div', { class: 'player paused' }, video, cropLayer, hud, bigPlay);
 
-  // timeline
-  const track = h('div', { class: 'tl-track' });
+  // ---- kills and the other moments, in clip order. Older clips have no kill times: the kill markers give them.
+  const mine = c.player && c.player.operator;
+  const isKill = (m) => m.type === 'kill' || m.type === 'headshot';
+  const killMarks = (c.markers || []).filter(isKill);
+  const killList = (c.kills || []).map((k, i) => ({ ...k, at: k.at != null ? k.at : killMarks[i] ? killMarks[i].at : null })).filter((k) => k.at != null);
+  const others = (c.markers || []).filter((m) => !(killList.length && isKill(m)));
+  const moments = [
+    ...killList.map((k) => ({ at: k.at, type: k.headshot ? 'headshot' : 'kill', kill: k })),
+    ...others.map((m) => ({ at: m.at, type: m.type, label: m.label, headshot: !!m.headshot })),
+  ].filter((m) => m.at >= 0 && m.at <= D + 0.5).sort((a, b) => a.at - b.at);
+  const momentTip = (m) => {
+    const k = m.kill;
+    if (!k) return `${fmtTime(m.at)}  ${momentName(m)}`;
+    return `${fmtTime(m.at)}  ${k.victim || 'Unknown'}${k.victimOperator ? ` (${k.victimOperator})` : ''}${k.weapon ? ` · ${k.weapon}` : ''}${k.headshot ? ' · Headshot' : ''}`;
+  };
+
+  // ---- timeline: moments above a strip of frames, the trimmed part, the playhead and a preview on hover
+  const pct = (t) => `${(Math.min(D, Math.max(0, t)) / D) * 100}%`;
+  const strip = h('canvas', { class: 'tl-strip' });
+  const shadeL = h('div', { class: 'tl-shade', style: { left: 0 } });
+  const shadeR = h('div', { class: 'tl-shade', style: { right: 0 } });
   const range = h('div', { class: 'tl-range' });
-  const head = h('div', { class: 'tl-head' });
+  const track = h('div', { class: 'tl-track' }, strip,
+    moments.map((m) => h('i', { class: `tl-line t-${m.type}`, style: { left: pct(m.at) } })),
+    shadeL, shadeR, range);
+  const marksRow = h('div', { class: 'tl-marks' });
+  const marks = moments.map((m) => {
+    let el;
+    if (m.kill) {
+      const icon = opIcon(m.kill.victimOperator);
+      icon.removeAttribute('title');
+      el = h('div', { class: `tl-mk op-mk${m.kill.headshot ? ' hs' : ''}` }, icon);
+    } else el = h('div', { class: `tl-mk pt t-${m.type}` });
+    el.addEventListener('mouseenter', (e) => showTip(e, momentTip(m)));
+    el.addEventListener('mouseleave', hideTip);
+    el.addEventListener('click', () => { seek(Math.max(0, m.at - 1.5)); play(); });
+    marksRow.append(el);
+    return { m, el, w: m.kill ? 20 : 12 };
+  });
+  // Each moment sits over its time; ones that would overlap are nudged apart.
+  function placeMarks() {
+    const W = marksRow.clientWidth;
+    if (!W) return;
+    let right = -Infinity;
+    const xs = marks.map(({ m, w }) => {
+      const x = Math.max((m.at / D) * W - w / 2, right + 2, 0);
+      right = x + w;
+      return x;
+    });
+    let limit = W;
+    for (let i = marks.length - 1; i >= 0; i--) {
+      xs[i] = Math.min(xs[i], limit - marks[i].w);
+      limit = xs[i] - 2;
+    }
+    marks.forEach(({ el }, i) => { el.style.left = `${Math.max(0, xs[i])}px`; });
+  }
   const hIn = h('div', { class: 'tl-handle', title: 'Start (I)' });
   const hOut = h('div', { class: 'tl-handle', title: 'End (O)' });
-  track.append(range);
+  const headEl = h('div', { class: 'tl-head' });
+  const hoverEl = h('div', { class: 'tl-hover', hidden: true });
+  const lane = h('div', { class: 'tl-lane' }, marksRow, track, hIn, hOut, headEl, hoverEl);
   const ticks = h('div', { class: 'tl-ticks' });
-  const step = c.duration > 120 ? 30 : c.duration > 60 ? 10 : c.duration > 20 ? 5 : 2;
-  for (let t = 0; t <= c.duration + 0.01; t += step) ticks.append(h('span', { style: { left: `${(t / c.duration) * 100}%` } }, fmtDur(t)));
-  const marks = (c.markers || []).map((m) => {
-    const el = h('div', { class: `tl-mark ${m.type}`, style: { left: `${(m.at / c.duration) * 100}%` } });
-    el.addEventListener('mouseenter', (e) => showTip(e, `${fmtTime(m.at)}  ${m.headshot ? 'Headshot · ' : ''}${m.label || m.type}`));
-    el.addEventListener('mouseleave', hideTip);
-    el.addEventListener('click', () => seek(Math.max(0, m.at - 1.5)));
-    return el;
-  });
-  const timeline = h('div', { class: 'timeline' }, ...marks, track, hIn, hOut, head, ticks);
-
-  const pct = (t) => `${(t / c.duration) * 100}%`;
-  function drawTimeline() {
-    range.style.left = pct(E.in);
-    range.style.width = `${((E.out - E.in) / c.duration) * 100}%`;
-    hIn.style.left = pct(E.in);
-    hOut.style.left = pct(E.out);
-    head.style.left = pct(video.currentTime || 0);
-    timeEl.textContent = `${fmtTime(video.currentTime)} / ${fmtTime(c.duration)}`;
+  const step = D > 120 ? 30 : D > 60 ? 10 : D > 20 ? 5 : 2;
+  for (let t = 0; t <= D + 0.01; t += step) {
+    ticks.append(h('span', { class: t === 0 ? 'first' : t > D - step * 0.35 ? 'last' : null, style: { left: pct(t) } }, fmtDur(t)));
   }
+  const pv = h('video', { preload: 'auto', playsinline: true });
+  pv.muted = true;
+  const popTime = h('span', { class: 'num' });
+  const pop = h('div', { class: 'tl-pop', hidden: true }, pv, popTime);
+  const timeline = h('div', { class: 'timeline' }, pop, lane, ticks);
+
+  // Frames for the strip, taken from a second copy of the video while the page is open.
+  const FRAMES = 32;
+  const frames = new Array(FRAMES).fill(null);
+  let alive = true;
+  function drawStrip() {
+    const W = track.clientWidth;
+    const H = track.clientHeight;
+    if (!W || !H) return;
+    const dpr = window.devicePixelRatio || 1;
+    const cw = Math.round(W * dpr);
+    const ch = Math.round(H * dpr);
+    if (strip.width !== cw || strip.height !== ch) { strip.width = cw; strip.height = ch; }
+    const ctx = strip.getContext('2d');
+    ctx.clearRect(0, 0, cw, ch);
+    const tw = (ch * 16) / 9;
+    for (let x = 0; x < cw; x += tw) {
+      const mid = Math.min(D, ((x + tw / 2) / cw) * D);
+      const f = frames[Math.min(FRAMES - 1, Math.floor((mid / D) * FRAMES))];
+      if (f) ctx.drawImage(f, Math.round(x), 0, Math.ceil(tw), ch);
+    }
+  }
+  const sv = document.createElement('video');
+  sv.muted = true;
+  sv.preload = 'auto';
+  (async () => {
+    sv.src = mediaUrl(c);
+    await once(sv, 'loadeddata', 15000);
+    for (let i = 0; i < FRAMES && alive && sv.readyState >= 2; i++) {
+      sv.currentTime = Math.min(D - 0.05, ((i + 0.5) / FRAMES) * D);
+      await once(sv, 'seeked', 5000);
+      if (!alive) break;
+      frames[i] = await createImageBitmap(sv, { resizeWidth: 192, resizeHeight: 108, resizeQuality: 'medium' }).catch(() => null);
+      drawStrip();
+    }
+    sv.removeAttribute('src');
+    sv.load();
+  })().catch(() => {});
+
+  // Preview on hover: a third copy, seeked to the time under the pointer.
+  let pvWant = null;
+  const pvCatchUp = () => { if (pvWant != null) { const t = pvWant; pvWant = null; pv.currentTime = t; } };
+  pv.addEventListener('loadedmetadata', pvCatchUp);
+  pv.addEventListener('seeked', pvCatchUp);
+  function showPop(clientX) {
+    if (!pv.getAttribute('src')) pv.src = mediaUrl(c);
+    const r = track.getBoundingClientRect();
+    const tr = timeline.getBoundingClientRect();
+    const x = Math.min(r.width, Math.max(0, clientX - r.left));
+    const t = (x / r.width) * D;
+    hoverEl.hidden = false;
+    hoverEl.style.left = `${x}px`;
+    popTime.textContent = fmtTime(t);
+    pop.hidden = false;
+    const pw = pop.offsetWidth;
+    pop.style.left = `${Math.min(tr.width - pw - 4, Math.max(4, r.left - tr.left + x - pw / 2))}px`;
+    if (pv.readyState >= 1 && !pv.seeking) pv.currentTime = t;
+    else pvWant = t;
+  }
+  function hidePop() { pop.hidden = true; hoverEl.hidden = true; }
+
   function seek(t) {
-    video.currentTime = Math.min(c.duration, Math.max(0, t));
+    video.currentTime = Math.min(D, Math.max(0, t));
     drawTimeline();
+  }
+  function play() {
+    if (video.currentTime >= E.out - 0.05) video.currentTime = E.in;
+    video.play().catch(() => {});
   }
   function togglePlay() {
     if (video.paused) {
-      if (video.currentTime >= E.out - 0.05 || video.currentTime < E.in) video.currentTime = E.in;
-      video.play().catch(() => {});
+      if (video.currentTime < E.in) video.currentTime = E.in;
+      play();
     } else video.pause();
+  }
+  // Jumps to the next or previous moment, a moment and a half before it.
+  function jumpMoment(dir) {
+    const t = video.currentTime || 0;
+    const ats = moments.map((m) => Math.max(0, m.at - 1.5));
+    if (dir > 0) {
+      const at = ats.find((a) => a > t + 0.25);
+      if (at != null) { seek(at); play(); }
+    } else {
+      const before = ats.filter((a) => a < t - 1);
+      seek(before.length ? before[before.length - 1] : 0);
+    }
   }
   const timeAt = (clientX) => {
     const r = track.getBoundingClientRect();
-    return Math.min(1, Math.max(0, (clientX - r.left) / r.width)) * c.duration;
+    return Math.min(1, Math.max(0, (clientX - r.left) / r.width)) * D;
   };
   function drag(onMove) {
     return (e) => {
+      if (e.button !== 0) return;
       e.preventDefault();
       onMove(e);
       const move = (ev) => onMove(ev);
@@ -744,21 +982,115 @@ function renderClip(id) {
       window.addEventListener('mouseup', up);
     };
   }
-  track.addEventListener('mousedown', drag((e) => seek(timeAt(e.clientX))));
+  track.addEventListener('mousedown', drag((e) => { hidePop(); seek(timeAt(e.clientX)); }));
+  track.addEventListener('mousemove', (e) => { if (!e.buttons) showPop(e.clientX); });
+  track.addEventListener('mouseleave', hidePop);
   hIn.addEventListener('mousedown', drag((e) => { E.in = Math.min(timeAt(e.clientX), E.out - 0.3); seek(E.in); syncTrim(); }));
   hOut.addEventListener('mousedown', drag((e) => { E.out = Math.max(timeAt(e.clientX), E.in + 0.3); seek(E.out); syncTrim(); }));
 
+  // ---- controls
+  const playBtn = pbtn('play', 'Play (Space)', () => togglePlay(), 'play');
+  const jumpWord = killList.length ? 'kill' : 'moment';
+  const prevBtn = pbtn('prev', `Previous ${jumpWord} (J)`, () => jumpMoment(-1));
+  const nextBtn = pbtn('next', `Next ${jumpWord} (L)`, () => jumpMoment(1));
+  prevBtn.hidden = nextBtn.hidden = !moments.length;
+  const curEl = h('b', null, fmtTime(0));
+  const timeEl = h('span', { class: 'ptime' }, curEl, ` / ${fmtTime(D)}`);
+  const { muteBtn, slider: volSlider, setMuted } = volumeControls(video);
+  const speedSel = select('1', [['0.25', '0.25×'], ['0.5', '0.5×'], ['1', '1×'], ['2', '2×']], (v) => { video.playbackRate = Number(v); });
+  speedSel.classList.add('psel');
+  speedSel.title = 'Playback speed';
+  const loopBtn = pbtn('repeat', 'Loop', () => {
+    E.loop = !E.loop;
+    localStorage.setItem('sc-loop', E.loop ? '1' : '0');
+    loopBtn.classList.toggle('on', E.loop);
+  }, E.loop ? 'on' : '');
+  const hudBtn = pbtn('heart', 'Enemy health', () => {
+    hudShow = !hudShow;
+    localStorage.setItem('sc-hud', hudShow ? '1' : '0');
+    hudBtn.classList.toggle('on', hudShow);
+    drawHud();
+  }, hudShow ? 'on' : '');
+  hudBtn.hidden = !hits.length;
+  const fsBtn = pbtn('expand', 'Full screen (F)', () => toggleFs());
+  const controls = h('div', { class: 'pcontrols' }, playBtn, prevBtn, nextBtn, timeEl, h('div', { class: 'spacer' }),
+    muteBtn, volSlider, speedSel, loopBtn, hudBtn, fsBtn);
+  const viewer = h('div', { class: 'card viewer' }, player, timeline, controls);
+  function toggleFs() {
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else viewer.requestFullscreen().catch(() => {});
+  }
+  const onFs = () => fsBtn.replaceChildren(ic(document.fullscreenElement ? 'shrink' : 'expand'));
+  document.addEventListener('fullscreenchange', onFs);
+
+  function drawTimeline() {
+    const t = video.currentTime || 0;
+    shadeL.style.width = pct(E.in);
+    shadeR.style.width = `${((D - Math.min(D, E.out)) / D) * 100}%`;
+    range.style.left = pct(E.in);
+    range.style.width = `${((Math.min(D, E.out) - E.in) / D) * 100}%`;
+    hIn.style.left = pct(E.in);
+    hOut.style.left = pct(E.out);
+    headEl.style.left = pct(t);
+    curEl.textContent = fmtTime(t);
+  }
+
+  // ---- kills list beside the video; the moment last passed is marked while it plays
+  const rowFor = (m) => {
+    const go = () => { seek(Math.max(0, m.at - 1.5)); play(); };
+    const k = m.kill;
+    if (!k) {
+      return h('li', { class: 'moment', onclick: go },
+        h('span', { class: 'at' }, fmtTime(m.at)),
+        h('span', { class: `mk t-${m.type}` }),
+        h('span', { class: 'what' }, momentName(m)),
+        m.headshot ? h('span', { class: 'hs' }, 'HS') : null);
+    }
+    const sub = [k.victimOperator, k.weapon, k.distance != null ? `${Math.round(k.distance)} m` : null, zoneName(k.hitZone), k.room, k.opening ? 'Opening kill' : null].filter(Boolean).join(' · ');
+    return h('li', { class: 'kill', onclick: go },
+      h('span', { class: 'at' }, fmtTime(m.at)),
+      h('div', { class: 'kill-main' },
+        h('div', { class: 'kill-top' }, killFeed(k, mine), h('span', { class: 'victim' }, k.victim || 'Unknown'), k.headshot ? h('span', { class: 'hs' }, 'HS') : null),
+        sub ? h('div', { class: 'kill-sub' }, sub) : null));
+  };
+  const rows = moments.map((m) => ({ at: m.at, el: rowFor(m) }));
+  const killsList = h('ul', { class: 'kills' }, rows.map((r) => r.el));
+  const killsCard = rows.length ? h('div', { class: 'card kills-card' },
+    h('div', { class: 'card-head' }, killList.length ? 'Kills' : 'Moments', h('span', { class: 'sub' }, killList.length || moments.length),
+      mine ? h('span', { class: 'head-op' }, opIcon(mine), mine) : null),
+    killsList) : null;
+  let activeRow = -2;
+  function drawActive() {
+    const t = video.currentTime || 0;
+    let idx = -1;
+    for (let i = 0; i < rows.length; i++) if (rows[i].at <= t + 0.05) idx = i;
+    if (idx === activeRow) return;
+    if (rows[activeRow]) rows[activeRow].el.classList.remove('on');
+    activeRow = idx;
+    const el = rows[idx] && rows[idx].el;
+    if (!el) return;
+    el.classList.add('on');
+    if (killsList.scrollHeight > killsList.clientHeight) {
+      if (el.offsetTop < killsList.scrollTop || el.offsetTop + el.offsetHeight > killsList.scrollTop + killsList.clientHeight) killsList.scrollTop = el.offsetTop - 8;
+    }
+  }
+
   let raf = 0;
   const loop = () => {
-    if (!video.paused && E.loop && video.currentTime >= E.out) video.currentTime = E.in;
-    if (!video.paused && !E.loop && video.currentTime >= E.out) video.pause();
+    if (!video.paused && video.currentTime >= E.out) {
+      if (E.loop) video.currentTime = E.in; else video.pause();
+    }
     drawTimeline();
     drawHud();
+    drawActive();
     raf = requestAnimationFrame(loop);
   };
   raf = requestAnimationFrame(loop);
-  video.addEventListener('play', () => playBtn.replaceChildren(ic('pause')));
-  video.addEventListener('pause', () => playBtn.replaceChildren(ic('play')));
+  video.addEventListener('play', () => { playBtn.replaceChildren(ic('pause')); playBtn.title = 'Pause (Space)'; player.classList.remove('paused'); });
+  video.addEventListener('pause', () => { playBtn.replaceChildren(ic('play')); playBtn.title = 'Play (Space)'; player.classList.add('paused'); });
+  video.addEventListener('ended', () => { if (E.loop) { video.currentTime = E.in; video.play().catch(() => {}); } });
+  // Plays as soon as it opens, like a clicked video does.
+  video.addEventListener('loadeddata', () => play(), { once: true });
 
   // crop preview: the part of the frame a vertical or square export keeps
   function drawCrop() {
@@ -766,13 +1098,13 @@ function renderClip(id) {
     cropLayer.hidden = frac >= 1;
     if (frac >= 1) return;
     const left = (1 - frac) * E.cropX * 100;
-    shadeL.style.width = `${left}%`;
-    shadeR.style.width = `${100 - left - frac * 100}%`;
+    cropL.style.width = `${left}%`;
+    cropR.style.width = `${100 - left - frac * 100}%`;
     box.style.left = `${left}%`;
     box.style.width = `${frac * 100}%`;
   }
   player.addEventListener('mousedown', (e) => {
-    if (cropLayer.hidden) { togglePlay(); return; }
+    if (cropLayer.hidden || e.button !== 0) return;
     const r = player.getBoundingClientRect();
     const frac = E.format === '9:16' ? (9 / 16) / (16 / 9) : 9 / 16;
     drag((ev) => {
@@ -782,15 +1114,20 @@ function renderClip(id) {
       drawCrop();
     })(e);
   });
+  player.addEventListener('click', () => { if (cropLayer.hidden) togglePlay(); });
+  player.addEventListener('dblclick', () => { if (cropLayer.hidden) toggleFs(); });
 
-  // ---- side panel
+  // ---- export
   const inBox = h('input', { type: 'text', class: 'timebox', value: fmtTime(E.in), onchange: (e) => { const t = parseTime(e.target.value); if (Number.isFinite(t)) E.in = Math.min(Math.max(0, t), E.out - 0.3); syncTrim(); } });
-  const outBox = h('input', { type: 'text', class: 'timebox', value: fmtTime(E.out), onchange: (e) => { const t = parseTime(e.target.value); if (Number.isFinite(t)) E.out = Math.max(Math.min(c.duration, t), E.in + 0.3); syncTrim(); } });
+  const outBox = h('input', { type: 'text', class: 'timebox', value: fmtTime(E.out), onchange: (e) => { const t = parseTime(e.target.value); if (Number.isFinite(t)) E.out = Math.max(Math.min(D, t), E.in + 0.3); syncTrim(); } });
   const lenEl = h('span', { class: 'faint mono' });
   function syncTrim() {
     inBox.value = fmtTime(E.in);
     outBox.value = fmtTime(E.out);
     lenEl.textContent = `${((E.out - E.in) / E.speed).toFixed(1)} s`;
+    const trimmed = E.in > 0.01 || E.out < D - 0.01;
+    timeline.classList.toggle('trimmed', trimmed);
+    range.classList.toggle('set', trimmed);
     drawTimeline();
   }
   const cropSlider = h('input', { type: 'range', min: 0, max: 1, step: 0.01, value: String(E.cropX), oninput: (e) => { E.cropX = Number(e.target.value); drawCrop(); } });
@@ -845,117 +1182,116 @@ function renderClip(id) {
     }
   }
   jobListeners.add(showJob);
+  const exportCard = h('div', { class: 'card export-card' },
+    h('div', { class: 'card-head' }, 'Export', h('span', { class: 'sub' }, 'Saved as a new clip')),
+    h('div', { class: 'field' }, h('label', null, 'Trim'), h('div', { class: 'grow' }, inBox, h('span', { class: 'faint' }, 'to'), outBox, lenEl)),
+    h('div', { class: 'field' }, h('label', null, 'Format'), h('div', { class: 'grow' }, fmtSeg)),
+    cropRow,
+    h('div', { class: 'field' }, h('label', null, 'Resolution'), h('div', { class: 'grow' }, resSel)),
+    h('div', { class: 'field' }, h('label', null, 'Speed'), h('div', { class: 'grow' }, select('1', [['0.25', '0.25×'], ['0.5', '0.5×'], ['0.75', '0.75×'], ['1', '1×'], ['1.25', '1.25×'], ['1.5', '1.5×'], ['2', '2×']], (v) => { E.speed = Number(v); syncTrim(); }))),
+    h('div', { class: 'field' }, h('label', null, 'Volume'), h('div', { class: 'grow' },
+      h('input', { type: 'range', min: 0, max: 2, step: 0.05, value: '1', oninput: (e) => { E.volume = Number(e.target.value); volLabel.textContent = `${Math.round(E.volume * 100)}%`; } })),
+      volLabel),
+    h('div', { class: 'field' }, h('label', null, 'Mute'), h('div', { class: 'grow' }), h('label', { class: 'switch' }, h('input', { type: 'checkbox', onchange: (e) => { E.mute = e.target.checked; } }), h('span'))),
+    h('div', { class: 'field' }, h('label', null, 'Size limit'), h('div', { class: 'grow' }, select('0', [['0', 'None'], ['10', '10 MB (Discord)'], ['25', '25 MB'], ['50', '50 MB'], ['100', '100 MB']], (v) => { E.maxSizeMB = Number(v); }))),
+    h('div', { class: 'field' }, h('label', null, 'Fade in/out'), h('div', { class: 'grow' }), h('label', { class: 'switch' }, h('input', { type: 'checkbox', onchange: (e) => { E.fade = e.target.checked; } }), h('span'))),
+    h('div', { class: 'field' }, h('label', null, 'Name'), h('div', { class: 'grow' }, nameBox)),
+    h('div', { class: 'field end' }, exportBtn),
+    doneLine,
+    progress);
 
-  // Kills (and the other moments) in clip order. Older clips have no kill times: the kill markers give them.
-  const mine = c.player && c.player.operator;
-  const isKill = (m) => m.type === 'kill' || m.type === 'headshot';
-  const killMarks = (c.markers || []).filter(isKill);
-  const killList = (c.kills || []).map((k, i) => ({ ...k, at: k.at != null ? k.at : killMarks[i] ? killMarks[i].at : null })).filter((k) => k.at != null);
-  const others = (c.markers || []).filter((m) => !(killList.length && isKill(m)));
-  const killRow = (k) => {
-    const sub = [k.weapon, k.victimOperator ? `killed ${k.victimOperator}` : null, k.distance != null ? `${Math.round(k.distance)} m` : null, zoneName(k.hitZone), k.opening ? 'Opening kill' : null].filter(Boolean).join(' · ');
-    return h('li', { class: 'kill', onclick: () => seek(Math.max(0, k.at - 1.5)) },
-      h('span', { class: 'at' }, fmtTime(k.at)),
-      h('div', { class: 'kill-main' },
-        h('div', { class: 'kill-top' }, killFeed(k, mine), h('span', { class: 'victim' }, k.victim || 'Unknown'), k.headshot ? h('span', { class: 'hs' }, 'HS') : null),
-        sub ? h('div', { class: 'kill-sub' }, sub) : null));
-  };
-  const momentRow = (m) => h('li', { onclick: () => seek(Math.max(0, m.at - 1.5)) },
-    h('span', { class: 'at' }, fmtTime(m.at)),
-    h('span', { class: 'what' }, m.label || m.type),
-    m.headshot ? h('span', { class: 'hs' }, 'HS') : null);
-  const moments = [...killList.map((k) => ({ at: k.at, el: killRow(k) })), ...others.map((m) => ({ at: m.at, el: momentRow(m) }))].sort((a, b) => a.at - b.at);
-  const killsCard = moments.length ? h('div', { class: 'card' },
-    h('div', { class: 'card-head' }, killList.length ? 'Kills' : 'Moments', h('span', { class: 'sub' }, killList.length || moments.length),
-      mine ? h('span', { class: 'head-op' }, opIcon(mine), mine) : null),
-    h('ul', { class: 'kills' }, moments.map((x) => x.el))) : null;
-
-  // What the clip is, in one line under its title.
+  // ---- title line
   const when = c.recordedAt || c.createdAt;
   const res = [c.width && c.height ? `${c.width}×${c.height}` : null, c.fps ? `${c.fps} fps` : null].filter(Boolean).join(' ');
-  const meta = [
-    c.match && c.match.map,
+  const metaBits = [
+    c.match && c.match.map ? h('b', null, c.match.map) : null,
     c.match && [c.match.type, c.match.mode].filter(Boolean).join(' · '),
-    c.round && c.round.no ? [`Round ${c.round.no}`, c.round.side, c.round.won == null ? null : c.round.won ? 'won' : 'lost'].filter(Boolean).join(', ') : null,
+    c.round && c.round.no ? `Round ${c.round.no}${c.round.side ? `, ${SIDE_NAMES[c.round.side] || c.round.side}` : ''}` : null,
+    c.round && c.round.won != null ? h('span', { class: c.round.won ? 'good' : 'bad' }, c.round.won ? 'Won' : 'Lost') : null,
     `${dayLabel(when)} ${fmtClock(when)}`,
-    `${c.duration.toFixed(1)} s`,
+    fmtDur(D),
     res || null,
     fmtSize(c.size || 0),
   ].filter(Boolean);
-  const metaLine = h('div', { class: 'clip-meta' }, meta.join('  ·  '));
-
+  const metaLine = h('div', { class: 'clip-meta' }, metaBits.flatMap((b, i) => (i ? [h('span', { class: 'sep' }, '·'), b] : [b])));
   const favBtn = h('button', { class: `btn icon${c.favorite ? ' on' : ''}`, title: 'Favorite', onclick: async () => {
     const r = await api(`/api/clips/${c.id}`, { method: 'PATCH', body: { favorite: !c.favorite } }).catch(toastError);
     if (r) { c.favorite = r.favorite; favBtn.classList.toggle('on', c.favorite); }
   } }, ic('star'));
-  const titleBox = h('input', { class: 'title-edit', value: c.title, size: Math.max(8, c.title.length + 2), onchange: async (e) => {
+  const titleBox = h('input', { class: 'title-edit', value: c.title, title: 'Rename', size: Math.max(8, c.title.length + 1), onchange: async (e) => {
     const v = e.target.value.trim();
     if (!v) { e.target.value = c.title; return; }
     const r = await api(`/api/clips/${c.id}`, { method: 'PATCH', body: { title: v } }).catch(toastError);
     if (r) c.title = r.title;
   }, onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); e.stopPropagation(); } });
+  const nav = order.length > 1 ? h('div', { class: 'clip-nav' },
+    h('button', { class: 'btn icon ghost', title: 'Previous clip (Page Up)', disabled: !prevClip, onclick: () => goClip(prevClip) }, ic('back')),
+    h('span', { class: 'pos' }, `${pos + 1} of ${order.length}`),
+    h('button', { class: 'btn icon ghost', title: 'Next clip (Page Down)', disabled: !nextClip, onclick: () => goClip(nextClip) }, ic('fwd'))) : null;
+
+  // Lets go of the file: nothing may hold it while it is deleted.
+  function release() {
+    alive = false;
+    for (const v of [video, pv, sv]) { v.pause(); v.removeAttribute('src'); v.load(); }
+  }
+  const deleteBtn = h('button', { class: 'btn danger', onclick: async () => {
+    if (!(await confirmBox('Delete this clip?', 'The file goes to the Recycle Bin.', 'Delete'))) return;
+    const after = nextClip || prevClip;
+    release();
+    const ok = await api(`/api/clips/${c.id}`, { method: 'DELETE' }).then(() => true).catch((e) => { toastError(e); return false; });
+    await loadClips();
+    if (!ok) { render(); return; }
+    location.hash = after && S.clips.some((x) => x.id === after.id) ? `#/clip/${after.id}` : '#/';
+  } }, ic('trash'), 'Delete');
 
   fill(main,
-    h('div', { class: 'row-head clip-head' }, backBtn(), h('div', { class: 'title-block' }, titleBox, metaLine), h('div', { class: 'spacer' }),
+    h('div', { class: 'clip-top' }, backBtn(), h('div', { class: 'title-block' }, titleBox, metaLine), nav,
       favBtn,
       h('button', { class: 'btn', onclick: () => api(`/api/clips/${c.id}/reveal`, { method: 'POST' }).catch(toastError) }, ic('folder'), 'Show in folder'),
-      h('button', { class: 'btn danger', onclick: async () => {
-        if (!(await confirmBox('Delete this clip?', 'The file goes to the Recycle Bin.', 'Delete'))) return;
-        await api(`/api/clips/${c.id}`, { method: 'DELETE' }).catch(toastError);
-        await loadClips();
-        location.hash = '#/';
-      } }, ic('trash'), 'Delete')),
+      deleteBtn),
     h('div', { class: 'editor' },
-      h('div', { class: 'card viewer' },
-        player,
-        h('div', { class: 'transport' }, playBtn, timeEl, loopBtn, hudBtn, h('div', { class: 'spacer' }),
-          h('span', { class: 'faint' }, 'Preview speed'),
-          select('1', [['0.25', '0.25×'], ['0.5', '0.5×'], ['1', '1×']], (v) => { video.playbackRate = Number(v); }),
-          h('button', { class: 'btn icon', title: 'Full screen', onclick: () => player.requestFullscreen().catch(() => {}) }, ic('expand'))),
-        timeline),
-      h('div', { class: 'stack' },
-        killsCard,
-        hitsCard(c),
-        h('div', { class: 'card' },
-          h('div', { class: 'card-head' }, 'Export'),
-          h('div', { class: 'field' }, h('label', null, 'Trim'), h('div', { class: 'grow' }, inBox, h('span', { class: 'faint' }, 'to'), outBox, lenEl)),
-          h('div', { class: 'field' }, h('label', null, 'Format'), h('div', { class: 'grow' }, fmtSeg)),
-          cropRow,
-          h('div', { class: 'field' }, h('label', null, 'Resolution'), h('div', { class: 'grow' }, resSel)),
-          h('div', { class: 'field' }, h('label', null, 'Speed'), h('div', { class: 'grow' }, select('1', [['0.25', '0.25×'], ['0.5', '0.5×'], ['0.75', '0.75×'], ['1', '1×'], ['1.25', '1.25×'], ['1.5', '1.5×'], ['2', '2×']], (v) => { E.speed = Number(v); syncTrim(); }))),
-          h('div', { class: 'field' }, h('label', null, 'Volume'), h('div', { class: 'grow' },
-            h('input', { type: 'range', min: 0, max: 2, step: 0.05, value: '1', oninput: (e) => { E.volume = Number(e.target.value); volLabel.textContent = `${Math.round(E.volume * 100)}%`; } })),
-            volLabel),
-          h('div', { class: 'field' }, h('label', null, 'Mute'), h('div', { class: 'grow' }), h('label', { class: 'switch' }, h('input', { type: 'checkbox', onchange: (e) => { E.mute = e.target.checked; } }), h('span'))),
-          h('div', { class: 'field' }, h('label', null, 'Size limit'), h('div', { class: 'grow' }, select('0', [['0', 'None'], ['10', '10 MB (Discord)'], ['25', '25 MB'], ['50', '50 MB'], ['100', '100 MB']], (v) => { E.maxSizeMB = Number(v); }))),
-          h('div', { class: 'field' }, h('label', null, 'Fade in/out'), h('div', { class: 'grow' }), h('label', { class: 'switch' }, h('input', { type: 'checkbox', onchange: (e) => { E.fade = e.target.checked; } }), h('span'))),
-          h('div', { class: 'field' }, h('label', null, 'Name'), h('div', { class: 'grow' }, nameBox)),
-          h('div', { class: 'field' }, h('div', { class: 'grow' }, h('span', { class: 'faint' }, 'Saved as a new clip; this one stays as it is.')), exportBtn),
-          doneLine,
-          progress))));
+      h('div', { class: 'stack' }, viewer, hitsCard(c)),
+      h('div', { class: 'stack' }, killsCard, exportCard)));
   syncTrim();
   drawCrop();
+  const ro = new ResizeObserver(() => { drawStrip(); placeMarks(); });
+  ro.observe(track);
 
   const onKey = (e) => {
-    if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
+    const tag = e.target.tagName;
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const frame = 1 / (c.fps || 60);
-    if (e.key === ' ' || e.key === 'k') { e.preventDefault(); togglePlay(); }
-    else if (e.key === 'ArrowLeft') { e.preventDefault(); video.pause(); seek(video.currentTime - (e.shiftKey ? 1 : frame)); }
-    else if (e.key === 'ArrowRight') { e.preventDefault(); video.pause(); seek(video.currentTime + (e.shiftKey ? 1 : frame)); }
-    else if (e.key === 'i') { E.in = Math.min(video.currentTime, E.out - 0.3); syncTrim(); }
-    else if (e.key === 'o') { E.out = Math.max(video.currentTime, E.in + 0.3); syncTrim(); }
-    else if (e.key === 'Home') seek(E.in);
-    else if (e.key === 'End') seek(E.out);
-    else if (e.key === 'Escape') location.hash = '#/';
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (k === ' ' || k === 'k') { e.preventDefault(); togglePlay(); }
+    else if (k === 'ArrowLeft') { e.preventDefault(); video.pause(); seek(video.currentTime - (e.shiftKey ? 1 : frame)); }
+    else if (k === 'ArrowRight') { e.preventDefault(); video.pause(); seek(video.currentTime + (e.shiftKey ? 1 : frame)); }
+    else if (k === 'j') jumpMoment(-1);
+    else if (k === 'l') jumpMoment(1);
+    else if (k === 'm') setMuted(!video.muted);
+    else if (k === 'f') toggleFs();
+    else if (k === 'i') { E.in = Math.min(video.currentTime, E.out - 0.3); syncTrim(); }
+    else if (k === 'o') { E.out = Math.max(video.currentTime, E.in + 0.3); syncTrim(); }
+    else if (k === 'Home') seek(E.in);
+    else if (k === 'End') seek(E.out);
+    else if (k === 'PageUp') { e.preventDefault(); goClip(prevClip); }
+    else if (k === 'PageDown') { e.preventDefault(); goClip(nextClip); }
+    else if (k === 'Escape' && !document.fullscreenElement) location.hash = '#/';
   };
+  // Stops when the page is hidden (the stats.cc page closed, the window minimized).
+  const onVis = () => { if (document.hidden) video.pause(); };
   window.addEventListener('keydown', onKey);
+  document.addEventListener('visibilitychange', onVis);
   cleanup = () => {
     cancelAnimationFrame(raf);
+    ro.disconnect();
     window.removeEventListener('keydown', onKey);
+    document.removeEventListener('visibilitychange', onVis);
+    document.removeEventListener('fullscreenchange', onFs);
     jobListeners.delete(showJob);
-    video.pause();
-    video.removeAttribute('src');
-    video.load();
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    release();
+    for (const f of frames) if (f && f.close) f.close();
   };
 }
 
@@ -975,23 +1311,182 @@ function backBtn() {
   return h('button', { class: 'btn ghost', onclick: () => { location.hash = '#/'; } }, ic('back'), 'Library');
 }
 
+// ---------------------------------------------------------------- player parts used by the clip and montage pages
+function pbtn(icon, title, onclick, cls) {
+  return h('button', { class: `pbtn${cls ? ` ${cls}` : ''}`, title, onclick }, ic(icon));
+}
+// The volume is kept from one video to the next.
+function loadVolume(video) {
+  const saved = localStorage.getItem('sc-volume');
+  video.volume = saved != null && Number.isFinite(Number(saved)) ? Math.min(1, Math.max(0, Number(saved))) : 1;
+  video.muted = localStorage.getItem('sc-muted') === '1';
+}
+function volumeControls(video) {
+  const muteBtn = pbtn('volume', 'Mute (M)', () => setMuted(!video.muted));
+  const slider = h('input', { type: 'range', class: 'pvol', min: 0, max: 1, step: 0.02, title: 'Volume' });
+  const save = () => { localStorage.setItem('sc-volume', String(video.volume)); localStorage.setItem('sc-muted', video.muted ? '1' : '0'); };
+  function draw() {
+    const v = video.muted ? 0 : video.volume;
+    slider.value = String(v);
+    muteBtn.replaceChildren(ic(v === 0 ? 'mute' : 'volume'));
+  }
+  function setMuted(m) {
+    video.muted = m;
+    if (!m && video.volume === 0) video.volume = 0.6;
+    save();
+    draw();
+  }
+  slider.addEventListener('input', () => {
+    const v = Number(slider.value);
+    video.volume = v;
+    video.muted = v === 0;
+    save();
+    draw();
+  });
+  draw();
+  return { muteBtn, slider, setMuted };
+}
+
 const jobListeners = new Set();
 
 // ---------------------------------------------------------------- montage
+// The chosen clips, each from its start to its end point. The page plays them in turn, so the montage
+// can be watched before it is exported.
 function renderMontage() {
   const M = { format: 'original', resolution: 0, fade: true, maxSizeMB: 0, name: 'Montage', jobId: null };
   const items = S.montage.filter((it) => S.clips.some((c) => c.id === it.id));
   if (!items.length) { location.hash = '#/'; return; }
+  const clipOf = (it) => S.clips.find((x) => x.id === it.id);
+  const lenOf = (it) => Math.max(0.01, it.out - it.in);
+  const totalLen = () => items.reduce((a, it) => a + lenOf(it), 0);
+
+  // ---- player: one video that moves from clip to clip
+  const video = h('video', { preload: 'auto', playsinline: true });
+  loadVolume(video);
+  const bigPlay = h('div', { class: 'big-play', html: iconHtml('play') });
+  const player = h('div', { class: 'player paused' }, video, bigPlay);
+  let cur = 0;
+  let switching = false; // a new clip is loading and should play once it has
+  let pending = null;
+  video.addEventListener('loadedmetadata', () => { const p = pending; pending = null; if (p) p(); });
+  // Shows item i from t seconds into its clip (its start point when t is left out).
+  function go(i, t, playIt) {
+    cur = Math.max(0, Math.min(items.length - 1, i));
+    const it = items[cur];
+    const at = Math.min(Math.max(t != null ? t : it.in, it.in), it.out);
+    const start = () => {
+      video.currentTime = at;
+      if (playIt) video.play().catch(() => {});
+      switching = false;
+    };
+    if (video.dataset.id !== it.id) {
+      switching = !!playIt;
+      pending = start;
+      video.dataset.id = it.id;
+      video.src = mediaUrl(clipOf(it));
+    } else {
+      pending = null;
+      start();
+    }
+    markCurrent();
+    drawHead();
+  }
+  const playing = () => !video.paused || switching;
+  function togglePlay() {
+    if (playing()) { switching = false; pending = null; video.pause(); return; }
+    const it = items[cur];
+    if (cur === items.length - 1 && video.currentTime >= it.out - 0.05) { go(0, null, true); return; }
+    if (video.currentTime < it.in || video.currentTime > it.out) video.currentTime = it.in;
+    video.play().catch(() => {});
+  }
+  // At a clip's end point, goes on with the next; stops at the end of the last.
+  function step() {
+    const it = items[cur];
+    if (!it || video.paused || video.seeking || switching) return;
+    if (video.currentTime >= it.out - 0.02) {
+      if (cur < items.length - 1) go(cur + 1, null, true);
+      else { video.pause(); video.currentTime = it.out; }
+    }
+  }
+  video.addEventListener('ended', () => { if (cur < items.length - 1) go(cur + 1, null, true); });
+  // Back to the start of this clip, or to the one before when already near its start.
+  const prevItem = () => go(video.currentTime - items[cur].in > 1.5 ? cur : cur - 1, null, playing());
+  const nextItem = () => { if (cur < items.length - 1) go(cur + 1, null, playing()); };
+
+  // ---- the clips as a bar, each as long as its part of the montage
+  const bar = h('div', { class: 'mbar' });
+  const headEl = h('div', { class: 'mbar-head' });
+  function drawBar() {
+    bar.replaceChildren(...items.map((it, i) => {
+      const c = clipOf(it);
+      const t = thumbUrl(c);
+      const el = h('div', { class: 'mseg', style: { flexGrow: String(lenOf(it)) } },
+        t ? h('img', { src: t, alt: '', draggable: false }) : null,
+        h('span', null, String(i + 1)));
+      el.addEventListener('mouseenter', (e) => showTip(e, `${i + 1}. ${c.title} · ${fmtTime(lenOf(it))}`));
+      el.addEventListener('mouseleave', hideTip);
+      el.addEventListener('mousedown', (e) => {
+        const r = el.getBoundingClientRect();
+        const f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+        go(i, it.in + f * lenOf(it), playing());
+      });
+      return el;
+    }), headEl);
+    markCurrent();
+    drawHead();
+  }
+  function markCurrent() {
+    [...bar.querySelectorAll('.mseg')].forEach((s, i) => s.classList.toggle('on', i === cur));
+    [...listEl.children].forEach((li, i) => li.classList.toggle('on', i === cur));
+  }
+
+  // ---- controls
+  const playBtn = pbtn('play', 'Play (Space)', () => togglePlay(), 'play');
+  const prevBtn = pbtn('prev', 'Previous clip (J)', prevItem);
+  const nextBtn = pbtn('next', 'Next clip (L)', nextItem);
+  const curEl = h('b', null, fmtTime(0));
+  const allEl = h('span');
+  const timeEl = h('span', { class: 'ptime' }, curEl, allEl);
+  const vol = volumeControls(video);
+  const fsBtn = pbtn('expand', 'Full screen (F)', () => toggleFs());
+  const controls = h('div', { class: 'pcontrols' }, playBtn, prevBtn, nextBtn, timeEl, h('div', { class: 'spacer' }), vol.muteBtn, vol.slider, fsBtn);
+  const viewer = h('div', { class: 'card viewer' }, player, h('div', { class: 'mbar-wrap' }, bar), controls);
+  function toggleFs() {
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else viewer.requestFullscreen().catch(() => {});
+  }
+  const onFs = () => fsBtn.replaceChildren(ic(document.fullscreenElement ? 'shrink' : 'expand'));
+  video.addEventListener('play', () => { playBtn.replaceChildren(ic('pause')); playBtn.title = 'Pause (Space)'; player.classList.remove('paused'); });
+  video.addEventListener('pause', () => {
+    if (switching || (video.ended && cur < items.length - 1)) return; // only moving on to the next clip
+    playBtn.replaceChildren(ic('play'));
+    playBtn.title = 'Play (Space)';
+    player.classList.add('paused');
+  });
+  player.addEventListener('click', () => togglePlay());
+  player.addEventListener('dblclick', () => toggleFs());
+  function drawHead() {
+    const s = bar.children[cur];
+    const it = items[cur];
+    if (!s || !it || s === headEl) return;
+    const local = Math.min(lenOf(it), Math.max(0, (video.currentTime || 0) - it.in));
+    headEl.style.left = `${s.offsetLeft + (local / lenOf(it)) * s.offsetWidth}px`;
+    curEl.textContent = fmtTime(items.slice(0, cur).reduce((a, x) => a + lenOf(x), 0) + local);
+  }
+
+  // ---- the list: order, start and end points
   const listEl = h('ul', { class: 'mlist' });
-  const totalEl = h('span', { class: 'sub' });
+  const countEl = h('span', { class: 'sub' });
+  const metaLine = h('div', { class: 'clip-meta' });
   function draw() {
     listEl.replaceChildren(...items.map((it, i) => {
-      const c = S.clips.find((x) => x.id === it.id);
+      const c = clipOf(it);
       const t = thumbUrl(c);
+      const pick = () => go(i, null, true);
       return h('li', null,
         h('span', { class: 'n' }, i + 1),
-        t ? h('img', { src: t, alt: '' }) : h('img', { alt: '' }),
-        h('div', { class: 'info' }, h('div', null, h('b', null, c.title)), h('div', { class: 'faint' }, clipMeta(c))),
+        h('button', { class: 'mthumb', title: 'Play from here', onclick: pick }, t ? h('img', { src: t, alt: '' }) : h('img', { alt: '' })),
+        h('div', { class: 'info', title: 'Play from here', onclick: pick }, h('div', null, h('b', null, c.title)), h('div', { class: 'faint' }, clipMeta(c))),
         h('input', { type: 'text', class: 'timebox', value: fmtTime(it.in), title: 'Start', onchange: (e) => { const v = parseTime(e.target.value); if (Number.isFinite(v)) it.in = Math.min(Math.max(0, v), it.out - 0.3); draw(); } }),
         h('span', { class: 'faint' }, 'to'),
         h('input', { type: 'text', class: 'timebox', value: fmtTime(it.out), title: 'End', onchange: (e) => { const v = parseTime(e.target.value); if (Number.isFinite(v)) it.out = Math.max(Math.min(c.duration, v), it.in + 0.3); draw(); } }),
@@ -999,9 +1494,23 @@ function renderMontage() {
         h('button', { class: 'btn icon ghost', title: 'Move down', disabled: i === items.length - 1, onclick: () => { items.splice(i + 1, 0, items.splice(i, 1)[0]); draw(); } }, ic('down')),
         h('button', { class: 'btn icon ghost', title: 'Remove', disabled: items.length < 2, onclick: () => { items.splice(i, 1); draw(); } }, ic('x')));
     }));
-    const total = items.reduce((a, it) => a + (it.out - it.in), 0);
-    totalEl.textContent = `${items.length} clips · ${fmtTime(total)}`;
+    countEl.textContent = String(items.length);
+    allEl.textContent = ` / ${fmtTime(totalLen())}`;
+    const maps = [...new Set(items.map((it) => { const c = clipOf(it); return c.match && c.match.map; }).filter(Boolean))];
+    const kills = items.reduce((a, it) => a + (clipOf(it).kills || []).filter((k) => k.at == null || (k.at >= it.in && k.at <= it.out)).length, 0);
+    const bits = [`${items.length} clips`, fmtDur(totalLen()), kills ? `${kills} kill${kills === 1 ? '' : 's'}` : null, maps.join(', ') || null].filter(Boolean);
+    metaLine.replaceChildren(...bits.flatMap((b, i) => (i ? [h('span', { class: 'sep' }, '·'), b] : [b])));
+    // Stays on the clip it was showing, which may have moved or lost its place.
+    const at = items.findIndex((x) => x.id === video.dataset.id);
+    if (at >= 0) {
+      cur = at;
+      const it = items[cur];
+      if (video.currentTime < it.in - 0.05 || video.currentTime > it.out + 0.05) video.currentTime = it.in;
+    } else if (video.dataset.id) go(Math.min(cur, items.length - 1), null, false);
+    drawBar();
   }
+
+  // ---- export
   const progress = h('div', { class: 'progress', hidden: true }, h('div'));
   const doneLine = h('div', { class: 'export-done', hidden: true });
   const exportBtn = h('button', { class: 'btn primary', onclick: async () => {
@@ -1027,22 +1536,62 @@ function renderMontage() {
     }
   }
   jobListeners.add(showJob);
-  cleanup = () => jobListeners.delete(showJob);
+  const fmtSeg = seg([['original', 'Original'], ['9:16', 'Vertical'], ['1:1', 'Square']], M.format, (v) => { M.format = v; });
+  fmtSeg.title = 'Vertical and square keep the middle of the frame.';
+  const exportCard = h('div', { class: 'card export-card' },
+    h('div', { class: 'card-head' }, 'Export', h('span', { class: 'sub' }, 'Saved as a new clip')),
+    h('div', { class: 'field' }, h('label', null, 'Format'), h('div', { class: 'grow' }, fmtSeg)),
+    h('div', { class: 'field' }, h('label', null, 'Resolution'), h('div', { class: 'grow' }, select('0', [['0', 'Source'], ['1080', '1080p'], ['720', '720p']], (v) => { M.resolution = Number(v); }))),
+    h('div', { class: 'field' }, h('label', null, 'Fade'), h('div', { class: 'grow faint' }, 'Between clips'), toggle(M.fade, (v) => { M.fade = v; })),
+    h('div', { class: 'field' }, h('label', null, 'Size limit'), h('div', { class: 'grow' }, select('0', [['0', 'None'], ['10', '10 MB (Discord)'], ['25', '25 MB'], ['50', '50 MB'], ['100', '100 MB']], (v) => { M.maxSizeMB = Number(v); }))),
+    h('div', { class: 'field' }, h('label', null, 'Name'), h('div', { class: 'grow' }, h('input', { type: 'text', value: M.name, oninput: (e) => { M.name = e.target.value; } }))),
+    h('div', { class: 'field end' }, exportBtn),
+    doneLine,
+    progress);
+
   fill(main,
-    h('div', { class: 'row-head' }, backBtn()),
-    h('div', { class: 'stack', style: { maxWidth: '980px' } },
-    h('div', { class: 'card' }, h('div', { class: 'card-head' }, 'Montage', totalEl), listEl),
-    h('div', { class: 'card rows' },
-      h('div', { class: 'card-head' }, 'Output'),
-      row('Format', 'Vertical and square keep the middle of the frame.', seg([['original', 'Original'], ['9:16', 'Vertical'], ['1:1', 'Square']], M.format, (v) => { M.format = v; })),
-      row('Resolution', null, select('0', [['0', 'Source'], ['1080', '1080p'], ['720', '720p']], (v) => { M.resolution = Number(v); })),
-      row('Fade between clips', null, toggle(M.fade, (v) => { M.fade = v; })),
-      row('Size limit', null, select('0', [['0', 'None'], ['10', '10 MB (Discord)'], ['25', '25 MB'], ['50', '50 MB'], ['100', '100 MB']], (v) => { M.maxSizeMB = Number(v); })),
-      row('Name', null, h('input', { type: 'text', value: M.name, style: { width: '260px' }, oninput: (e) => { M.name = e.target.value; } })),
-      row(null, null, exportBtn),
-      doneLine,
-      progress)));
+    h('div', { class: 'clip-top' }, backBtn(), h('div', { class: 'title-block' }, h('div', { class: 'page-title' }, 'Montage'), metaLine)),
+    h('div', { class: 'editor' },
+      h('div', { class: 'stack' }, viewer, h('div', { class: 'card mlist-card' }, h('div', { class: 'card-head' }, 'Clips', countEl), listEl)),
+      h('div', { class: 'stack' }, exportCard)));
   draw();
+  go(0, null, true);
+
+  const onKey = (e) => {
+    const tag = e.target.tagName;
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (k === ' ' || k === 'k') { e.preventDefault(); togglePlay(); }
+    else if (k === 'j') prevItem();
+    else if (k === 'l') nextItem();
+    else if (k === 'm') vol.setMuted(!video.muted);
+    else if (k === 'f') toggleFs();
+    else if (k === 'Escape' && !document.fullscreenElement) location.hash = '#/';
+  };
+  const onVis = () => { if (document.hidden) video.pause(); };
+  window.addEventListener('keydown', onKey);
+  document.addEventListener('visibilitychange', onVis);
+  document.addEventListener('fullscreenchange', onFs);
+  const ro = new ResizeObserver(() => drawHead());
+  ro.observe(bar);
+  let raf = 0;
+  const tick = () => { step(); drawHead(); raf = requestAnimationFrame(tick); };
+  raf = requestAnimationFrame(tick);
+  cleanup = () => {
+    cancelAnimationFrame(raf);
+    ro.disconnect();
+    window.removeEventListener('keydown', onKey);
+    document.removeEventListener('visibilitychange', onVis);
+    document.removeEventListener('fullscreenchange', onFs);
+    jobListeners.delete(showJob);
+    hideTip();
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    pending = null;
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+  };
 }
 
 // ---------------------------------------------------------------- settings
@@ -1346,17 +1895,26 @@ function compatRows() {
   ];
 }
 
+let settingsScroll = null;
 async function renderSettings() {
-  cleanup = () => { settingsDraw = null; storageDraw = null; updateDraw = null; compatDraw = null; };
+  cleanup = () => {
+    settingsDraw = null; storageDraw = null; updateDraw = null; compatDraw = null;
+    if (settingsScroll) { scroller.removeEventListener('scroll', settingsScroll); settingsScroll = null; }
+  };
   if (!S.settings) S.settings = await api('/api/settings').catch(() => null);
   const s = S.settings;
   if (!s) return;
   const T = s.triggers;
   const trig = (key, label, hint, extra) => row(label, hint, extra || null, toggle(T[key], (v) => { T[key] = v; saveSetting({ triggers: { [key]: v } }); }));
   const set = (key) => (v) => { s[key] = v; saveSetting({ [key]: v }); };
-  const card = (title, ...rows) => h('div', { class: 'card rows' }, h('div', { class: 'card-head' }, title), ...rows);
-  fill(main, h('div', { class: 'row-head' }, h('span', { class: 'sub', id: 'saved-note' }, 'Changes are saved as you make them.')),
-    h('div', { class: 'stack', style: { maxWidth: '880px' } },
+  // Each group of settings gets a heading and a place in the list on the left.
+  const secs = [];
+  const card = (title, ...rows) => {
+    const key = `set-${secs.length}`;
+    secs.push([key, title]);
+    return h('section', { class: 'set-sec', id: key }, h('h2', null, title), h('div', { class: 'card rows' }, ...rows));
+  };
+  const body = h('div', { class: 'set-body' },
 
     card('Save a clip when',
       trig('kill', 'You get a kill', 'Every round with at least one kill.'),
@@ -1425,8 +1983,26 @@ async function renderSettings() {
       row('Start in the tray', null, toggle(s.startHidden, set('startHidden'))),
       row('FFmpeg', 'Leave empty to use the one on PATH.', h('input', { type: 'text', value: s.ffmpegPath, placeholder: 'ffmpeg', style: { width: '300px' }, onchange: (e) => set('ffmpegPath')(e.target.value.trim()) }))),
 
-    card('Updates', ...updateRows(s, set)),
-  ));
+    card('Updates', ...updateRows(s, set)));
+  const navBtns = secs.map(([key, title]) => h('button', { 'data-key': key, onclick: () => {
+    const el = document.getElementById(key);
+    if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  } }, title));
+  fill(main, h('div', { class: 'settings' },
+    h('nav', { class: 'set-nav' }, navBtns, h('div', { class: 'saved-note', id: 'saved-note' }, 'Changes are saved as you make them.')),
+    body));
+  // The group in view is marked in the list.
+  const mark = () => {
+    const top = scroller.getBoundingClientRect().top + 96;
+    let cur = secs[0][0];
+    for (const [key] of secs) { const el = document.getElementById(key); if (el && el.getBoundingClientRect().top <= top) cur = key; }
+    if (scroller.scrollTop > 0 && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4) cur = secs[secs.length - 1][0];
+    for (const b of navBtns) b.classList.toggle('on', b.dataset.key === cur);
+  };
+  if (settingsScroll) scroller.removeEventListener('scroll', settingsScroll);
+  settingsScroll = mark;
+  scroller.addEventListener('scroll', mark, { passive: true });
+  mark();
 }
 
 // ---------------------------------------------------------------- live
@@ -1440,46 +2016,60 @@ function renderLive() {
     const recording = st.recording;
     const kv = (title, pairs) => h('div', { class: 'card' }, h('div', { class: 'card-head' }, title),
       h('div', { class: 'kv' }, pairs.filter(Boolean).flatMap(([k, v, cls]) => [h('div', null, k), h('div', { class: cls || null, title: String(v) }, v)])));
-    const recPairs = [
-      ['State', { recording: 'Recording', starting: 'Starting', error: 'Error', off: 'Off' }[r.state] || r.state, r.state === 'error' ? 'bad' : r.state === 'recording' ? 'good' : null],
-      r.error ? ['Last error', r.error, 'bad'] : null,
-      ['Encoder', r.encoder || '-'],
-      ['Video', r.width ? `${r.width}×${r.height} · ${r.fps} fps` : r.fps ? `${r.fps} fps` : '-'],
-      ['Buffer', `${fmtDur(r.bufferedSec)} held`],
-      ['Audio', r.audio.running ? (r.audio.streams.length ? r.audio.streams.map((x) => (x === 'sys' ? 'PC sound' : 'microphone')).join(' + ') : 'starting') : r.audio.error || 'off', r.audio.error ? 'warn' : null],
-    ];
+    // The state of each part at a glance.
+    const tile = (label, dot, value, sub, mono) => h('div', { class: 'tile card' },
+      h('div', { class: 'tile-label' }, label),
+      h('div', { class: `tile-value${mono ? ' num' : ''}` }, dot != null ? h('span', { class: `dot ${dot}` }) : null, h('span', null, value)),
+      h('div', { class: 'tile-sub' }, sub || ' '));
     const live = st.feed.lastEventAt && Date.now() - st.feed.lastEventAt < 120000;
-    const feedPairs = [
-      ['Overlay', st.overlayRunning ? 'Running' : 'Not running', st.overlayRunning ? 'good' : 'bad'],
-      ['Game', st.gameRunning ? 'Running' : 'Not running'],
-      ['Last event', st.feed.lastEventAt ? `${ago(st.feed.lastEventAt)} · ${st.feed.lastEventType}` : 'none yet', live ? null : 'faint'],
-      ['Log file', st.feed.file ? st.feed.file.split(/[\\/]/).slice(-1)[0] : 'not found', st.feed.file ? 'mono' : 'warn'],
-    ];
+    const recState = { recording: 'Recording', starting: 'Starting', error: 'Error', off: 'Off' }[r.state] || r.state;
+    const recDot = r.state === 'recording' ? 'on' : r.state === 'starting' ? 'wait' : r.state === 'error' ? 'err' : '';
+    const bufMin = S.settings && S.settings.bufferMinutes;
     const m = tr.match;
     const rd = tr.round;
     const me = tr.me;
+    const tiles = h('div', { class: 'tiles' },
+      tile('Recorder', recDot, recState, r.state === 'error' ? r.error : [r.encoder, r.width ? `${r.width}×${r.height}` : null, r.fps ? `${r.fps} fps` : null].filter(Boolean).join(' · ')),
+      tile('Buffer', null, fmtDur(r.bufferedSec), bufMin ? `Keeps up to ${bufMin} min` : null, true),
+      tile('stats.cc overlay', st.overlayRunning ? 'on' : 'err', st.overlayRunning ? (live ? 'Live' : 'Running') : 'Not running',
+        st.feed.lastEventAt ? `Last event ${ago(st.feed.lastEventAt)}` : 'No events yet'),
+      tile('Siege', st.gameRunning ? 'on' : '', st.gameRunning ? 'Running' : 'Not running', m ? [m.map, rd ? `Round ${rd.no}` : null].filter(Boolean).join(' · ') || 'In a match' : 'Not in a match'),
+      tile('Saved', null, String(st.session.clips), `clip${st.session.clips === 1 ? '' : 's'} since the app started`, true));
     const matchPairs = m ? [
       ['Map', m.map || '-'],
-      ['Mode', [m.type, m.mode].filter(Boolean).join(' · ')],
+      ['Mode', [m.type, m.mode].filter(Boolean).join(' · ') || '-'],
       ['Round', rd ? `${rd.no}${rd.ended ? (rd.won == null ? ' · ended' : rd.won ? ' · won' : ' · lost') : ''}` : '-'],
       ['Phase', tr.phase || '-'],
-      me ? ['You', [me.operator, me.side, me.weapon].filter(Boolean).join(' · ') || '-'] : null,
+      me ? ['You', [me.operator, me.side ? SIDE_NAMES[me.side] || me.side : null, me.weapon].filter(Boolean).join(' · ') || '-'] : null,
       rd && !rd.ended && rd.matesAlive != null ? ['Alive', `${me && me.alive ? rd.matesAlive + 1 : rd.matesAlive} v ${rd.enemiesAlive}`] : null,
       rd ? ['This round', `${rd.kills} kill${rd.kills === 1 ? '' : 's'}${rd.headshots ? `, ${rd.headshots} headshot${rd.headshots > 1 ? 's' : ''}` : ''}${rd.clutch ? `, clutch 1v${rd.clutch.vs}` : ''}`] : null,
-    ] : [['Match', 'Not in a match']];
-    const log = h('div', { class: 'card' }, h('div', { class: 'card-head' }, 'Activity'),
+    ] : [['Match', 'Not in a match', 'faint']];
+    const detailPairs = [
+      ['Encoder', r.encoder || '-'],
+      ['Video', r.width ? `${r.width}×${r.height} · ${r.fps} fps` : r.fps ? `${r.fps} fps` : '-'],
+      ['Audio', r.audio.running ? (r.audio.streams.length ? r.audio.streams.map((x) => (x === 'sys' ? 'PC sound' : 'microphone')).join(' + ') : 'starting') : r.audio.error || 'off', r.audio.error ? 'warn' : null],
+      r.error ? ['Last error', r.error, 'bad'] : null,
+      ['Last event', st.feed.lastEventAt ? `${ago(st.feed.lastEventAt)} · ${st.feed.lastEventType}` : 'none yet', live ? null : 'faint'],
+      ['Log file', st.feed.file ? st.feed.file.split(/[\\/]/).slice(-1)[0] : 'not found', st.feed.file ? 'mono' : 'warn'],
+    ];
+    const old = page.querySelector('.log');
+    const logTop = old ? old.scrollTop : 0;
+    const log = h('div', { class: 'card' }, h('div', { class: 'card-head' }, 'Activity', h('span', { class: 'sub' }, st.activity.length)),
       h('div', { class: 'log' }, st.activity.slice().reverse().map((a) => h('div', null, h('span', { class: 't' }, new Date(a.t).toLocaleTimeString()), h('span', { class: `${a.kind}-e` }, a.text)))));
     fill(page,
       statusBanner(),
-      h('div', { class: 'row-head' }, h('span', { class: 'sub' }, `${st.session.clips} clip${st.session.clips === 1 ? '' : 's'} saved since the app started`), h('div', { class: 'spacer' }),
-        h('button', { class: 'btn', disabled: r.state !== 'recording', onclick: () => api('/api/clip-now', { method: 'POST' }).then((x) => !x.ok && toast(x.error)).catch(toastError) }, ic('bookmark'), `Clip last ${st.manualSeconds} s`),
+      h('div', { class: 'row-head' }, h('div', { class: 'spacer' }),
+        h('button', { class: 'btn', disabled: r.state !== 'recording', title: 'Works in game with the hotkey too', onclick: () => api('/api/clip-now', { method: 'POST' }).then((x) => !x.ok && toast(x.error)).catch(toastError) }, ic('bookmark'), `Clip last ${st.manualSeconds} s`),
         recording
           ? h('button', { class: 'btn', onclick: () => api('/api/recorder', { method: 'POST', body: { action: 'stop' } }).then(applyState).catch(toastError) }, ic('stop'), 'Stop recording')
           : h('button', { class: 'btn primary', onclick: () => api('/api/recorder', { method: 'POST', body: { action: 'start' } }).then(applyState).catch(toastError) }, ic('dot'), 'Start recording')),
+      tiles,
       h('div', { class: 'live' },
-        h('div', { class: 'stack' }, kv('Recorder', recPairs), kv('stats.cc overlay', feedPairs)),
-        h('div', { class: 'stack' }, kv('Match', matchPairs), log)),
+        h('div', { class: 'stack' }, kv('Match', matchPairs), kv('Recorder and overlay', detailPairs)),
+        log),
     );
+    const nl = page.querySelector('.log');
+    if (nl) nl.scrollTop = logTop;
   };
   draw();
   liveDraw = draw;
@@ -1566,6 +2156,14 @@ function connect() {
 
 window.addEventListener('hashchange', render);
 if (window.native) window.native.onNavigate((hash) => { location.hash = hash; });
+// The page over stats.cc is told when it is hidden (it cannot see that itself): stop any video.
+if (window.native && window.native.onDock) {
+  window.native.onDock((s) => {
+    if (!s || s.shown !== false) return;
+    if (stopPreview) stopPreview();
+    for (const v of document.querySelectorAll('video')) v.pause();
+  });
+}
 
 (async function boot() {
   try {
