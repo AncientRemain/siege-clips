@@ -136,35 +136,8 @@ namespace SiegeClipsSetup
                 if (Directory.Exists(d)) try { Install.DeleteDir(d); } catch (Exception) { throw new UserError("Could not clear " + d + ". Close any window showing it and try again."); }
             Directory.CreateDirectory(stage);
             File.WriteAllText(Path.Combine(stage, Install.StageMark), "");
-
-            string root = stage + "\\";
-            long total = 0, done = 0, lastReport = 0;
-            using (var zs = Payload.Open())
-            using (var zip = new ZipArchive(zs, ZipArchiveMode.Read))
-            {
-                foreach (var e in zip.Entries) total += e.Length;
-                var buf = new byte[1 << 16];
-                foreach (var e in zip.Entries)
-                {
-                    string full = Path.GetFullPath(Path.Combine(dir, e.FullName.Replace('/', '\\')));
-                    if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new UserError("This installer is damaged. Download it again.");
-                    if (e.FullName.EndsWith("/") || e.FullName.EndsWith("\\")) { Directory.CreateDirectory(full); continue; }
-                    Directory.CreateDirectory(Path.GetDirectoryName(full));
-                    using (var src = e.Open())
-                    using (var dst = new FileStream(full, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16))
-                    {
-                        int n;
-                        while ((n = src.Read(buf, 0, buf.Length)) > 0)
-                        {
-                            dst.Write(buf, 0, n);
-                            done += n;
-                            if (done - lastReport > (2 << 20)) { lastReport = done; Report("Copying files", 0.03 + 0.87 * done / Math.Max(1, total)); }
-                        }
-                    }
-                    try { File.SetLastWriteTimeUtc(full, e.LastWriteTime.UtcDateTime); } catch { }
-                }
-            }
-            if (!File.Exists(Path.Combine(stage, Install.Exe))) throw new UserError("This installer is damaged. Download it again.");
+            try { Fill(stage); }
+            catch (Exception) { try { Install.DeleteDir(stage); } catch { } throw; }
 
             Report("Replacing the old version", 0.91);
             if (had)
@@ -183,7 +156,47 @@ namespace SiegeClipsSetup
             }
             try { File.Delete(Path.Combine(dir, Install.StageMark)); } catch { }
             if (had) try { Install.DeleteDir(old); } catch { } // left for the next install to clear
+            Finish(dir, exe);
+        }
 
+        // Unpacks the app into the stage folder.
+        void Fill(string stage)
+        {
+            string root = stage + "\\";
+            long total = 0, done = 0, lastReport = 0;
+            using (var zs = Payload.Open())
+            using (var zip = new ZipArchive(zs, ZipArchiveMode.Read))
+            {
+                foreach (var e in zip.Entries) total += e.Length;
+                var buf = new byte[1 << 16];
+                foreach (var e in zip.Entries)
+                {
+                    string full = Path.GetFullPath(Path.Combine(stage, e.FullName.Replace('/', '\\')));
+                    if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new UserError("This installer is damaged. Download it again.");
+                    if (e.FullName.EndsWith("/") || e.FullName.EndsWith("\\")) { Directory.CreateDirectory(full); continue; }
+                    Directory.CreateDirectory(Path.GetDirectoryName(full));
+                    using (var src = e.Open())
+                    using (var dst = new FileStream(full, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16))
+                    {
+                        int n;
+                        while ((n = src.Read(buf, 0, buf.Length)) > 0)
+                        {
+                            dst.Write(buf, 0, n);
+                            done += n;
+                            if (done - lastReport > (2 << 20)) { lastReport = done; Report("Copying files", 0.03 + 0.87 * done / Math.Max(1, total)); }
+                        }
+                    }
+                    try { File.SetLastWriteTimeUtc(full, e.LastWriteTime.UtcDateTime); } catch { }
+                }
+            }
+            if (!File.Exists(Path.Combine(stage, Install.Exe))) throw new UserError("This installer is damaged. Download it again.");
+        }
+
+        // Shortcuts, start with Windows, the installed-apps entry and the record for the uninstaller.
+        void Finish(string dir, string exe)
+        {
+            long total = 0;
+            try { foreach (var f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories)) total += new FileInfo(f).Length; } catch { }
             Report("Adding shortcuts", 0.92);
             var made = new List<string>();
             string programs = Folder(Environment.SpecialFolder.Programs);
