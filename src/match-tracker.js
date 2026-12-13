@@ -430,9 +430,10 @@ class MatchTracker extends EventEmitter {
     // The round's players, for the names, operators and guns in the damage report.
     const ids = (c.players || []).map((pl) => pl.playerId).filter((id) => this.players.has(id));
     if (!ids.length) for (const [id, p] of this.players) if (!p.left && (p.team === 0 || p.team === 1)) ids.push(id);
+    const lived = new Map((c.players || []).map((pl) => [pl.playerId, pl.finalLifeState ? pl.finalLifeState !== 'dead' : null]));
     r.players = ids.map((id) => {
       const p = this.players.get(id);
-      return { id, name: p.name || null, op: p.operator || null, enemy: id === this.localId ? false : this.isEnemy(p), me: id === this.localId, guns: gunsOf(p.loadout) };
+      return { id, name: p.name || null, op: p.operator || null, enemy: id === this.localId ? false : this.isEnemy(p), me: id === this.localId, guns: gunsOf(p.loadout), alive: lived.has(id) ? lived.get(id) : null };
     });
     if (me) r.operator = me.operator || r.operator;
     // Hit details for each kill from the round's damage log.
@@ -464,18 +465,18 @@ class MatchTracker extends EventEmitter {
     // Your hits, hits on you and hits on enemies (anyone's): the damage report's fights, the credit
     // for kills and the health counter in the clip.
     r.hits = [];
+    const all = [];
     for (const d of dmg) {
       const to = this.players.get(d.receiverPlayerId);
       const toMe = d.receiverPlayerId === this.localId;
       const toEnemy = toMe ? false : to ? this.isEnemy(to) : null;
-      if (!toMe && !toEnemy && d.instigatorPlayerId !== this.localId) continue;
       if (!Number.isFinite(d.damageTime) || !Number.isFinite(d.remainingHealth)) continue;
       const from = this.players.get(d.instigatorPlayerId);
       const a = spot(d.damageSourceLocation);
       const b = spot(d.damageHitLocation);
       const direct = OWN_DAMAGE.has(d.damageType) && a && b;
       const item = d.damageItemId != null ? String(d.damageItemId) : null;
-      r.hits.push({
+      const hit = {
         t: d.damageTime,
         to: d.receiverPlayerId,
         toName: to ? to.name : null,
@@ -503,6 +504,21 @@ class MatchTracker extends EventEmitter {
         item,
         src: d.damageSourceId != null ? String(d.damageSourceId) : null,
         weapon: (d.instigatorPlayerId === this.localId && item && itemWeapon.get(item)) || null,
+      };
+      // Where a gadget went off, to tell one gadget from another (stats.cc's Round view).
+      if (!OWN_DAMAGE.has(d.damageType) && a) hit.sp = [a.x, a.y, a.z].map((v) => Math.round(v * 100) / 100);
+      all.push(hit);
+      if (toMe || toEnemy || d.instigatorPlayerId === this.localId) r.hits.push(hit);
+    }
+    // The whole round for the match's file, so a clip can show every round of its match (stats.cc's
+    // round picker, Whole lobby and Round views): all its damage, the players, deaths and clock.
+    if (this.match && this.match.id) {
+      this.emit('round-data', {
+        match: { id: this.match.id, map: this.match.map, mode: this.match.mode, type: this.match.type, startedAt: this.match.startedAt },
+        round: {
+          no: r.no, startedAt: r.startedAt, actionAt: r.actionAt != null ? r.actionAt : null, plantAt: r.plantAt != null ? r.plantAt : null,
+          endedAt: t, won: r.won, side: r.side, players: r.players, deaths: deathList(r), hits: all,
+        },
       });
     }
     this.emit('round-ended', { no: r.no, won: r.won, kills: r.kills.length });

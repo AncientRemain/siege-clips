@@ -7,7 +7,7 @@ const path = require('path');
 const { Library } = require('../src/library');
 const { Core } = require('../src/core');
 const { Settings } = require('../src/settings');
-const { findRound, hitsFrom, fillHits, needsHits } = require('../src/backfill');
+const { findRound, hitsFrom, fillHits, needsHits, fillMatches, needsRounds } = require('../src/backfill');
 const { retimeKills, retimeHits } = require('../src/exporter');
 
 const GB = 1024 ** 3;
@@ -185,4 +185,59 @@ test('a one-clip export keeps its kills and hits at the trimmed time', () => {
   const it = { in: 10, out: 30 };
   assert.deepEqual(retimeKills([{ at: 5 }, { at: 12 }, { at: 40 }, { victim: 'old' }], it, 1), [{ at: 2 }, { victim: 'old' }]);
   assert.deepEqual(retimeHits([{ at: -8 }, { at: 0 }, { at: 20 }, { at: 31 }], it, 2).map((x) => x.at), [-9, -5, 5, 10.5]);
+});
+
+test('each match keeps its rounds, found again in the logs for older clips', async () => {
+  const line = (ev) => `[2026-12-12 00:00:00.000] [info] [SetupPipeServer] ${JSON.stringify({ game: 'siege', ...ev })}`;
+  const t0 = Date.parse('2026-12-12T06:00:00Z');
+  const p = (id, name, team, isLocal) => ({ type: 'player_joined', creationTime: t0, content: { playerId: id, username: name, team, isLocalPlayer: isLocal, isEnemy: team !== 0 } });
+  const hit = (from, to, t, hp, type = 'bullet', extra = {}) => ({ instigatorPlayerId: from, receiverPlayerId: to, damageAmount: 40, remainingHealth: hp, preDamageHealth: hp + 40, maxHealth: 100, healthState: hp ? 'wounded' : 'dead', damageHitZone: 'upper_torso', damageTime: t, damageType: type, damageTeamType: 'enemy', ...extra });
+  const roundEnd = (i, t, dmg, players) => line({ type: 'round_ended', creationTime: t, content: { roundData: { index: i }, damageEvents: dmg, players } });
+  const log = [
+    line({ type: 'match_started', creationTime: t0, content: { matchId: 'm-1', isRoundBased: true, map: { name: { value: 'CLUBHOUSE' } } } }),
+    line(p(1, 'Me', 0, true)), line(p(2, 'Mate', 0, false)), line(p(3, 'Foe', 1, false)),
+    line({ type: 'phase_changed', creationTime: t0 + 1000, content: { phase: 'action' } }),
+    // A gadget's damage keeps where it went off; a hit between two others is kept too.
+    roundEnd(0, t0 + 60000, [hit(1, 3, t0 + 5000, 60), hit(3, 2, t0 + 6000, 60, 'explosive', { damageSourceLocation: { x: 1.234, y: 2, z: 3 } })],
+      [{ playerId: 1, finalLifeState: 'alive' }, { playerId: 2, finalLifeState: 'alive' }, { playerId: 3, finalLifeState: 'alive' }]),
+    line({ type: 'phase_changed', creationTime: t0 + 70000, content: { phase: 'action' } }),
+    line({ type: 'player_died', creationTime: t0 + 80000, content: { playerId: 3, instigatorPlayerId: 2, headshot: false } }),
+    roundEnd(1, t0 + 90000, [hit(2, 3, t0 + 80000, 0)], [{ playerId: 1, finalLifeState: 'alive' }, { playerId: 3, finalLifeState: 'dead' }]),
+  ].join('\n');
+  const files = [{ date: '2026-12-12', file: 'a.log' }];
+  const clip = { id: 'c', recordedAt: t0 + 4000, match: { id: 'm-1' } };
+  const found = await fillMatches([clip], { files, readFile: async () => log });
+  const m = found.get('m-1');
+  assert.deepEqual(m.rounds.map((r) => [r.no, r.hits.length, r.deaths.length]), [[1, 2, 0], [2, 1, 1]]);
+  assert.deepEqual(m.rounds[0].hits[1].sp, [1.23, 2, 3], 'where the gadget went off');
+  assert.equal(m.rounds[0].hits[1].from, 3);
+  assert.deepEqual(m.rounds[1].players.map((x) => [x.id, x.alive]), [[1, true], [3, false]]);
+  assert.equal(m.rounds[0].actionAt, t0 + 1000);
+  assert.equal(m.match.map, 'Clubhouse');
+  assert.equal(await fillMatches([clip], { files: [] }), null, 'no logs at all');
+  assert.ok(needsRounds(clip, () => false));
+  assert.ok(!needsRounds(clip, () => true), 'the match is kept already');
+  assert.ok(!needsRounds({ ...clip, roundsLook: 1 }, () => false), 'looked up once');
+
+  // The library keeps the rounds in the match's file; rounds found again replace theirs.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sc-matches-'));
+  try {
+    const lib = new Library(dir);
+    lib.saveMatch(m.match, [m.rounds[1]]);
+    lib.saveMatch(m.match, m.rounds);
+    const kept = lib.readMatch('m-1');
+    assert.deepEqual(kept.rounds.map((r) => r.no), [1, 2]);
+    assert.equal(kept.map, 'Clubhouse');
+    assert.deepEqual(lib.readMatch('../m-1'), lib.readMatch('m-1'), 'odd characters cannot leave the folder');
+    // A match no clip belongs to goes after a day; one a clip belongs to stays.
+    lib.saveMatch({ id: 'm-2' }, [m.rounds[0]]);
+    const old = Date.now() / 1000 - 2 * 86400;
+    for (const id of ['m-1', 'm-2']) fs.utimesSync(lib.matchFile(id), old, old);
+    lib.clips.push({ id: 'c', file: path.join(dir, 'c.mp4'), match: { id: 'm-1' } });
+    assert.equal(lib.pruneMatches(), 1);
+    assert.ok(lib.hasMatch('m-1') && !lib.hasMatch('m-2'));
+    lib.flush();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

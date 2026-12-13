@@ -16,7 +16,7 @@ const { Exporter } = require('./exporter');
 const { createServer } = require('./server');
 const { operatorIcon } = require('./op-icons');
 const { gameAsset, gameItems } = require('./game-assets');
-const { fillHits, needsHits } = require('./backfill');
+const { fillHits, needsHits, fillMatches, needsRounds } = require('./backfill');
 const { Compat } = require('./compat');
 const { runningProcesses, ensureDir, HIT_DETAILS } = require('./util');
 
@@ -85,6 +85,8 @@ class Core extends EventEmitter {
     this.tracker.on('kill', (k) => this.log('kill', `Kill${k.victim ? `: ${k.victim}` : ''}${k.headshot ? ' (headshot)' : ''}${k.weapon ? ` with ${k.weapon}` : ''}`));
     this.tracker.on('round-ended', (r) => this.log('info', `Round ${r.no} ${r.won == null ? 'ended' : r.won ? 'won' : 'lost'}${r.kills ? `, ${r.kills} kill${r.kills > 1 ? 's' : ''}` : ''}`));
     this.tracker.on('highlight', (h) => this.onHighlight(h));
+    // Every finished round goes into its match's file, for the damage report's other rounds.
+    this.tracker.on('round-data', ({ match, round }) => this.library.saveMatch(match, [round]));
     this.clipper.on('clip', (rec) => {
       this.session.clips++;
       this.log('clip', `Saved ${rec.title} (${rec.duration.toFixed(1)} s)`);
@@ -111,7 +113,8 @@ class Core extends EventEmitter {
     this.bufferBytes = null;
     this.measureTimer = setInterval(() => this.measureStorage(), 60000);
     this.measureStorage();
-    this.backfillTimer = setTimeout(() => this.backfillHits(), 8000);
+    this.backfillTimer = setTimeout(() => this.backfillHits().then(() => this.backfillMatches()), 8000);
+    this.library.pruneMatches();
     this.enforceStorageLimit();
     await this.checkProcesses();
 
@@ -186,6 +189,21 @@ class Core extends EventEmitter {
       if (n && found.length) this.log('info', `Added hit details to ${found.length} older clip${found.length > 1 ? 's' : ''} from the stats.cc logs`);
     } catch (e) {
       this.log('warn', `Hit details for older clips: ${e.message}`);
+    }
+  }
+
+  // The rounds of older clips' matches (kept since 1.5.1), from the stats.cc logs: once per clip.
+  async backfillMatches() {
+    try {
+      const todo = this.library.clips.filter((c) => needsRounds(c, (id) => this.library.hasMatch(id)));
+      if (!todo.length) return;
+      const found = await fillMatches(todo, { logDir: this.s().overlayLogDir });
+      if (!found) return;
+      for (const { match, rounds } of found.values()) this.library.saveMatch(match, rounds);
+      this.library.amendAll(todo.map((c) => ({ id: c.id, roundsLook: 1 })));
+      if (found.size) this.log('info', `Added the rounds of ${found.size} match${found.size > 1 ? 'es' : ''} from the stats.cc logs`);
+    } catch (e) {
+      this.log('warn', `Rounds for older clips: ${e.message}`);
     }
   }
 
@@ -271,7 +289,7 @@ class Core extends EventEmitter {
   updateSettings(patch) {
     const { before, after } = this.settings.update(patch || {});
     this.tracker.setRules(rulesFrom(after));
-    if (after.clipsDir !== before.clipsDir) { this.library.setDir(after.clipsDir); this.measureStorage(); setTimeout(() => this.backfillHits(), 1000); }
+    if (after.clipsDir !== before.clipsDir) { this.library.setDir(after.clipsDir); this.measureStorage(); setTimeout(() => this.backfillHits().then(() => this.backfillMatches()), 1000); }
     if (after.storageLimitGB !== before.storageLimitGB) this.enforceStorageLimit();
     if (after.overlayLogDir !== before.overlayLogDir) { this.feed.logDir = after.overlayLogDir; this.feed.lastScan = 0; }
     if (RECORDER_KEYS.some((k) => after[k] !== before[k])) this.recorder.restart();
@@ -356,6 +374,7 @@ class Core extends EventEmitter {
       operatorIcon: (slug) => operatorIcon(path.join(this.dataDir, 'icons'), slug),
       gameAsset: (name) => gameAsset(path.join(this.dataDir, 'game-assets'), name),
       gameItems: () => gameItems(path.join(this.dataDir, 'game-assets')),
+      matchData: (id) => this.library.readMatch(id),
       startExport: (spec) => this.exporter.start(spec),
       settings: () => this.s(),
       updateSettings: (patch) => this.updateSettings(patch),

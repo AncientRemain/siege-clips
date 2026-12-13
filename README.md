@@ -120,6 +120,11 @@ who died. Point at a row for its breakdown: who won the duel, who hit first and 
 hit back, both players' health over time with the round clock, and every hit you dealt and took
 with the gun and its attachments, the rooms, the distance and the height. Click a row to play that
 fight, or a hit on the chart to play that hit. The weapon pictures and names come from stats.cc.
+As in stats.cc, the Round menu picks any round of the clip's match, **Whole lobby** shows every
+player's damage, damage taken, kills and average per round (point at one for their round), and
+**Round** shows the round's timeline of your hits, the kills and the gadgets, with each gadget's
+damage. Each match's rounds are kept next to the clips (`.library\matches`, a few hundred KB a
+match); match files no clip belongs to are removed after a day.
 
 While the clip plays, the enemy you are fighting is shown on the right side of the video with their
 health, from the round's damage events (the heart button hides it). This is for watching clips

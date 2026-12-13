@@ -119,6 +119,10 @@ function createServer({ uiDir, token, api, port = 0 }) {
 
       if (p === '/api/state' && method === 'GET') return send(res, 200, api.state());
       if (p === '/api/clips' && method === 'GET') return send(res, 200, api.clips());
+      if ((m = /^\/api\/matches\/([\w-]{1,80})$/.exec(p)) && method === 'GET') {
+        const data = api.matchData ? api.matchData(m[1]) : null;
+        return data ? send(res, 200, data) : send(res, 404, { error: 'No such match' });
+      }
       if (p === '/api/game-items' && method === 'GET') return send(res, 200, api.gameItems ? await api.gameItems() : { weapons: {}, gadgets: {} });
       if ((m = /^\/api\/clips\/([\w-]+)$/.exec(p))) {
         if (method === 'PATCH') return send(res, 200, api.updateClip(m[1], body) || { error: 'No such clip' });

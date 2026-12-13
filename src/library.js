@@ -1,6 +1,8 @@
 'use strict';
 // The clip library: one JSON index next to the clips (<clips folder>\.library\library.json),
-// thumbnails in .library\thumbs. Moving the clips folder keeps everything together.
+// thumbnails in .library\thumbs, and each match's rounds in .library\matches\<match id>.json (so a
+// clip's damage report can show every round of its match). Moving the clips folder keeps everything
+// together.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -35,6 +37,51 @@ class Library extends EventEmitter {
   }
 
   thumbPath(id) { return path.join(this.thumbDir, `${id}.jpg`); }
+
+  get matchDir() { return path.join(this.metaDir, 'matches'); }
+  matchFile(id) {
+    const safe = String(id || '').replace(/[^\w-]/g, '').slice(0, 80);
+    return safe ? path.join(this.matchDir, `${safe}.json`) : null;
+  }
+  readMatch(id) {
+    const f = this.matchFile(id);
+    return f ? readJson(f, null) : null;
+  }
+  hasMatch(id) {
+    const f = this.matchFile(id);
+    return !!f && fs.existsSync(f);
+  }
+  // A finished round of a match (see MatchTracker's round-data), or a match's rounds found later
+  // (rounds: [...]): they replace the rounds of the same number already kept.
+  saveMatch(match, rounds) {
+    const f = this.matchFile(match && match.id);
+    if (!f || !Array.isArray(rounds) || !rounds.length) return;
+    const cur = readJson(f, null) || { version: 1, id: match.id };
+    for (const k of ['map', 'mode', 'type', 'startedAt']) if (match[k] != null) cur[k] = match[k];
+    const nos = new Set(rounds.map((r) => r.no));
+    cur.rounds = (Array.isArray(cur.rounds) ? cur.rounds : []).filter((r) => !nos.has(r.no)).concat(rounds).sort((a, b) => a.no - b.no);
+    try {
+      ensureDir(this.matchDir);
+      writeJsonAtomic(f, cur);
+    } catch (e) { this.emit('error', e); }
+  }
+  // Every match is kept as it is played; those no clip belongs to go after a day.
+  pruneMatches(maxAgeMs = 86400000) {
+    let names = [];
+    try { names = fs.readdirSync(this.matchDir); } catch { return 0; }
+    const used = new Set(this.clips.map((c) => (c.match && c.match.id ? path.basename(this.matchFile(c.match.id) || '') : null)).filter(Boolean));
+    let n = 0;
+    for (const name of names) {
+      if (!/^[\w-]+\.json$/.test(name) || used.has(name)) continue;
+      const file = path.join(this.matchDir, name);
+      try {
+        if (Date.now() - fs.statSync(file).mtimeMs < maxAgeMs) continue;
+        fs.rmSync(file, { force: true });
+        n++;
+      } catch {}
+    }
+    return n;
+  }
 
   save() {
     clearTimeout(this.saveTimer);
@@ -79,7 +126,7 @@ class Library extends EventEmitter {
     for (const { id, ...patch } of patches) {
       const c = this.get(id);
       if (!c) continue;
-      for (const k of ['hits', 'kills', 'players', 'deaths', 'hitsChecked', 'hitsV', 'hitsLook']) if (k in patch) c[k] = patch[k];
+      for (const k of ['hits', 'kills', 'players', 'deaths', 'hitsChecked', 'hitsV', 'hitsLook', 'roundsLook']) if (k in patch) c[k] = patch[k];
       if (patch.round && typeof patch.round === 'object') c.round = { ...(c.round || {}), ...patch.round };
       n++;
     }

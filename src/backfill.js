@@ -188,4 +188,41 @@ async function fillHits(clips, { logDir = '', postRoll = 3, readFile = (f) => fs
   return { found, missed };
 }
 
-module.exports = { fillHits, needsHits, findRound, hitsFrom, roundsIn, logFiles };
+// Clips whose match's rounds are not kept yet (the match files began in 1.5.1): looked up once.
+const needsRounds = (c, hasMatch) => !!(c.match && c.match.id) && Number.isFinite(c.recordedAt) && !c.roundsLook && !hasMatch(c.match.id);
+
+// Every round of the given clips' matches, from the logs of the days around them. Returns a Map of
+// match id -> { match, rounds }, or null when there are no overlay logs at all.
+async function fillMatches(clips, { logDir = '', readFile = (f) => fs.promises.readFile(f, 'utf8'), files = null } = {}) {
+  const logs = files || logFiles(logDir);
+  if (!logs.length) return null;
+  const wanted = new Set(clips.map((c) => c.match.id));
+  const days = new Set();
+  for (const c of clips) {
+    const d = utcDate(c.recordedAt);
+    for (const x of [utcDate(Date.parse(d) - DAY), d, utcDate(Date.parse(d) + DAY)]) days.add(x);
+  }
+  const found = new Map();
+  const tracker = new MatchTracker();
+  tracker.on('round-data', ({ match, round }) => {
+    if (!wanted.has(match.id)) return;
+    if (!found.has(match.id)) found.set(match.id, { match, rounds: new Map() });
+    found.get(match.id).rounds.set(round.no, round);
+  });
+  for (const l of logs.filter((x) => days.has(x.date))) {
+    let text = '';
+    try { text = await readFile(l.file); } catch { continue; }
+    for (const line of text.split('\n')) {
+      if (SKIP.test(line)) continue;
+      const ev = parseLine(line);
+      if (!ev) continue;
+      try { tracker.handle(ev, false); } catch {}
+    }
+    await new Promise((r) => setImmediate(r));
+  }
+  const out = new Map();
+  for (const [id, m] of found) out.set(id, { match: m.match, rounds: [...m.rounds.values()].sort((a, b) => a.no - b.no) });
+  return out;
+}
+
+module.exports = { fillHits, needsHits, findRound, hitsFrom, roundsIn, logFiles, fillMatches, needsRounds };

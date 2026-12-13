@@ -40,10 +40,16 @@ function overlayLogs() {
   return out.sort();
 }
 
+// The highlights in the saved logs, and every match's rounds (for the damage report's round picker).
+const MATCHES = new Map(); // match id -> { match, rounds: Map no -> round }
 function collectHighlights() {
   const tracker = new MatchTracker();
   const found = [];
   tracker.on('highlight', (h) => found.push(h));
+  tracker.on('round-data', ({ match, round }) => {
+    if (!MATCHES.has(match.id)) MATCHES.set(match.id, { match, rounds: new Map() });
+    MATCHES.get(match.id).rounds.set(round.no, round);
+  });
   for (const f of overlayLogs()) {
     for (const line of fs.readFileSync(f, 'utf8').split(/\r?\n/)) {
       const ev = parseLine(line);
@@ -75,9 +81,28 @@ function pickVaried(all, n) {
   return [...picked];
 }
 
-// Opponent and player names stay out of the samples.
+// Opponent and player names stay out of the samples: "Opponent N", the same in all of a match's clips
+// and in its rounds.
+const ALIASES = new Map(); // match id -> name -> alias
+function aliasesFor(matchId) {
+  if (!ALIASES.has(matchId)) ALIASES.set(matchId, new Map());
+  return ALIASES.get(matchId);
+}
+function anonymizeRound(rd, matchId) {
+  const names = aliasesFor(matchId);
+  const alias = (name) => {
+    if (!name) return name;
+    if (!names.has(name)) names.set(name, `Opponent ${names.size + 1}`);
+    return names.get(name);
+  };
+  return {
+    ...rd,
+    players: rd.players.map((p) => ({ ...p, name: p.me ? 'You' : alias(p.name) })),
+    hits: rd.hits.map((x) => ({ ...x, toName: x.toMe ? 'You' : alias(x.toName), fromName: x.byMe ? 'You' : alias(x.fromName) })),
+  };
+}
 function anonymize(h) {
-  const names = new Map();
+  const names = aliasesFor(h.match && h.match.id);
   const alias = (name) => {
     if (!name) return name;
     if (!names.has(name)) names.set(name, `Opponent ${names.size + 1}`);
@@ -125,6 +150,11 @@ async function makeSamples(clipsDir, n, ffmpeg) {
   const lib = new Library(clipsDir);
   if (lib.clips.length || n <= 0) return lib.clips.length;
   const chosen = pickVaried(collectHighlights(), n).map(anonymize);
+  // The chosen clips' matches, with the same made-up names.
+  for (const id of new Set(chosen.map((h) => h.match && h.match.id).filter(Boolean))) {
+    const m = MATCHES.get(id);
+    if (m) lib.saveMatch(m.match, [...m.rounds.values()].map((rd) => anonymizeRound(rd, id)));
+  }
   if (!chosen.length) {
     console.log('No saved overlay logs with highlights; no samples made.');
     return 0;
@@ -165,7 +195,8 @@ async function makeSamples(clipsDir, n, ffmpeg) {
       })),
       // Marked as having today's hit details, so the app does not look them up again in the logs, which
       // would bring back the real names.
-      hits: placeHits(h.hits, h.spans), hitsV: HIT_DETAILS, players: h.players || null, deaths: h.deaths || null,
+      // roundsLook: never looked up in the logs either (their match files are written above).
+      hits: placeHits(h.hits, h.spans), hitsV: HIT_DETAILS, players: h.players || null, deaths: h.deaths || null, roundsLook: 1,
       markers, favorite: made === 1,
     });
     made++;

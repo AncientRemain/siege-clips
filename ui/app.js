@@ -663,6 +663,8 @@ const SC_ICONS = {
   'ph:arrow-fat-down-fill': [256, 'm229.66 141.66l-96 96a8 8 0 0 1-11.32 0l-96-96A8 8 0 0 1 32 128h40V48a16 16 0 0 1 16-16h80a16 16 0 0 1 16 16v80h40a8 8 0 0 1 5.66 13.66'],
   'ph:arrow-right-bold': [256, 'm224.49 136.49l-72 72a12 12 0 0 1-17-17L187 140H40a12 12 0 0 1 0-24h147l-51.49-51.52a12 12 0 0 1 17-17l72 72a12 12 0 0 1-.02 17.01'],
   'ph:caret-down-bold': [256, 'm216.49 104.49l-80 80a12 12 0 0 1-17 0l-80-80a12 12 0 0 1 17-17L128 159l71.51-71.52a12 12 0 0 1 17 17Z'],
+  'ph:caret-down': [256, 'm213.66 101.66l-80 80a8 8 0 0 1-11.32 0l-80-80a8 8 0 0 1 11.32-11.32L128 164.69l74.34-74.35a8 8 0 0 1 11.32 11.32'],
+  'ph:check': [256, 'm229.66 77.66l-128 128a8 8 0 0 1-11.32 0l-56-56a8 8 0 0 1 11.32-11.32L96 188.69L218.34 66.34a8 8 0 0 1 11.32 11.32'],
   'mdi:pistol': [24, 'M7 5h16v4h-1v1h-6a1 1 0 0 0-1 1v1a2 2 0 0 1-2 2H9.62c-.38 0-.73.22-.9.56l-2.45 4.89c-.17.34-.51.55-.89.55H2s-3 0 1-6c0 0 3-4-1-4V5h1l.5-1h3zm7 7v-1a1 1 0 0 0-1-1h-1s-1 1 0 2a2 2 0 0 1-2-2a1 1 0 0 0-1 1v1a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1'],
   'mdi:bomb': [24, 'M11.25 6a3.25 3.25 0 0 1 3.25-3.25A3.25 3.25 0 0 1 17.75 6c0 .42.33.75.75.75s.75-.33.75-.75v-.75h1.5V6a2.25 2.25 0 0 1-2.25 2.25A2.25 2.25 0 0 1 16.25 6a1.75 1.75 0 0 0-1.75-1.75A1.75 1.75 0 0 0 12.75 6H14v1.29c2.89.86 5 3.54 5 6.71a7 7 0 0 1-7 7a7 7 0 0 1-7-7c0-3.17 2.11-5.85 5-6.71V6zM22 6h2v1h-2zm-3-2V2h1v2zm1.91.38l1.42-1.42l.71.71l-1.42 1.42z'],
   'mdi:arrow-projectile': [24, 'm22 2l-2 5l-.97-.97L8 17.06V19l-3 3l-1-2l-2-1l3-3h1.94L17.97 4.97L17 4z'],
@@ -849,8 +851,8 @@ function itemPic(id, fallback) {
   if (gameItems) set(gameItems); else loadGameItems().then(set);
   return img;
 }
-function itemImage(meta, slot) {
-  const box = h('div', { class: 'sc-item' });
+function itemImage(meta, slot, cls) {
+  const box = h('div', { class: `sc-item${cls ? ` ${cls}` : ''}` });
   const special = meta && !meta.item ? SC_SPECIAL[`${meta.type}|${meta.op}`] : null;
   const typePic = meta && !meta.item ? typePicture(meta.type) : null;
   if (special) box.append(itemPic(special, false));
@@ -861,11 +863,13 @@ function itemImage(meta, slot) {
   if (slot) box.append(slot);
   return box;
 }
-// An operator's icon, 40 px, or stats.cc's empty square when there is none.
-function scOp(slug) {
-  const none = () => h('div', { class: 'sc-op none' });
+// An operator's icon (40 px in a row, 26 and 32 in the lobby), or stats.cc's empty square when there
+// is none.
+function scOp(slug, size = 40, cls = '') {
+  const px = { width: `${size}px`, height: `${size}px` };
+  const none = () => h('div', { class: `sc-op none${cls ? ` ${cls}` : ''}`, style: px });
   if (!slug) return none();
-  const img = h('img', { class: 'sc-op', src: `/opicon/${slug}.svg?t=${TOKEN}`, alt: '', width: 40, height: 40, draggable: 'false' });
+  const img = h('img', { class: `sc-op${cls ? ` ${cls}` : ''}`, src: `/opicon/${slug}.svg?t=${TOKEN}`, alt: '', width: size, height: size, style: px, draggable: 'false' });
   img.addEventListener('error', () => img.replaceWith(none()), { once: true });
   return img;
 }
@@ -900,7 +904,7 @@ function roundModel(c) {
     left.set(x.to, x.hp);
   }
   const players = new Map();
-  for (const p of list) players.set(p.id, { id: p.id, name: p.name || null, op: p.op || null, enemy: !!p.enemy, me: !!p.me, guns: p.guns || [] });
+  for (const p of list) players.set(p.id, { id: p.id, name: p.name || null, op: p.op || null, enemy: !!p.enemy, me: !!p.me, guns: p.guns || [], alive: p.alive != null ? p.alive : null });
   if (!players.has(me)) {
     const pl = c.player || {};
     players.set(me, { id: me, name: null, op: pl.operator || null, enemy: false, me: true, guns: pl.weapon ? [{ name: pl.weapon, att: [] }] : [] });
@@ -944,21 +948,22 @@ function hcCard() {
   window.addEventListener('resize', hcPlace);
   return HC.el;
 }
-function hcBind(trigger, build) {
+function hcBind(trigger, build, width = 340) {
   trigger.addEventListener('pointerenter', (e) => {
     if (e.pointerType === 'touch') return;
     clearTimeout(HC.openT);
     if (HC.owner === trigger) { clearTimeout(HC.closeT); return; }
-    HC.openT = setTimeout(() => hcOpen(trigger, build), 175);
+    HC.openT = setTimeout(() => hcOpen(trigger, build, width), 175);
   });
   trigger.addEventListener('pointerleave', () => {
     clearTimeout(HC.openT);
     if (HC.owner === trigger) hcCloseSoon();
   });
 }
-function hcOpen(trigger, build) {
+function hcOpen(trigger, build, width) {
   if (!trigger.isConnected) return;
   const el = hcCard();
+  el.style.width = `${width}px`;
   clearTimeout(HC.closeT);
   HC.owner = trigger;
   const draw = () => { fill(el, build()); el.hidden = false; hcPlace(); };
@@ -1007,13 +1012,10 @@ const killSide = (side, killed, ...kids) => h('div', { class: `sc-kside ${side}`
   killed ? h('div', { class: `sc-kside-red ${side}` }) : null, h('div', { class: 'sc-kside-in' }, kids));
 const dnum = (n, label) => h('div', { class: 'sc-dnum' }, h('div', { class: 'n' }, n), label ? h('div', { class: 'l' }, label) : null);
 
-// SiegeDamageReport and the window around it (VirtualWindowDamageReport): the rows in the order the
-// fights began, with the share of your damage that went into enemies who died. stats.cc's window
-// also has a round picker, Whole lobby and Round tabs and a keybind bar: a clip has one round of
-// your own fights, so those are left out.
-function damageReport(c, { playFrom }) {
-  loadGameItems();
-  const R = roundModel(c);
+// SiegeDamageReport, the window's "Your fights": the rows in the order the fights began, with the
+// share of your damage that went into enemies who died.
+function fightsView(R, playFrom, no) {
+  if (!R) return emptyView(no);
   const me = R.me;
   const mine = R.hits.filter((x) => x.from === me || x.to === me);
   const pairs = new Map();
@@ -1062,9 +1064,9 @@ function damageReport(c, { playFrom }) {
   const ro = new ResizeObserver(check);
   ro.observe(list);
 
-  const report = h('div', { class: 'sc-report' }, h('hr'),
+  const el = h('div', { class: 'sc-report' }, h('hr'),
     !mine.length
-      ? h('div', { class: 'sc-box' }, h('span', { class: 'sc-empty' }, R.no ? `No data recorded for round ${R.no}.` : 'No data recorded for this clip.'))
+      ? emptyBox(R.no)
       : [h('div', { class: 'sc-box sc-head' }, h('span', { class: 'grow' }, 'OUTGOING'),
         converted !== undefined
           ? tipOn(h('div', { class: 'sc-conv' }, h('span', { class: 'v' }, `${converted}%`), h('span', { class: 'l' }, 'DMG CONVERTED')),
@@ -1074,11 +1076,301 @@ function damageReport(c, { playFrom }) {
       h('hr'),
       h('div', { class: 'sc-listwrap' }, list, more)],
     h('hr'));
+  return { el, stop: () => ro.disconnect() };
+}
+const emptyBox = (no) => h('div', { class: 'sc-box' }, h('span', { class: 'sc-empty' }, no ? `No data recorded for round ${no}.` : 'No data recorded for this clip.'));
+const emptyView = (no) => ({ el: h('div', { class: 'sc-report' }, h('hr'), emptyBox(no), h('hr')), stop: () => {} });
+
+// VirtualWindowDamageReport: the window, with stats.cc's round picker and its three views of a
+// round (Your fights, Whole lobby, Round). The rounds of the clip's match come from its match file
+// (src/library.js); without one, only the clip's own round can be shown, and only Your fights.
+// stats.cc's keybind bar under the window is left out: it is about its in-game window.
+const SC_TABS = [
+  ['you', 'Your fights', 'Hover a fight for the breakdown'],
+  ['lobby', 'Whole lobby', 'Hover a player for their round, AVG is across the match'],
+  ['round', 'Round', 'Hover a gadget to find its hits on the timeline'],
+];
+function damageReport(c, { playFrom }) {
+  loadGameItems();
+  const clipR = roundModel(c);
+  const matchId = c.match && c.match.id;
+  const st = { tab: 'you', no: clipR.no, store: null, menu: false };
+  let view = null;
+
+  // A round of the match's file as the views read a round. In the clip's own round, hits keep their
+  // time in the clip (for a click to play them).
+  function storeModel(rd) {
+    const R = roundModel({ hits: rd.hits || [], players: rd.players || [], deaths: rd.deaths || [], hitsV: 3, duration: c.duration, player: c.player,
+      round: { no: rd.no, actionAt: rd.actionAt, plantAt: rd.plantAt } });
+    Object.assign(R, { full: true, startedAt: rd.startedAt != null ? rd.startedAt : null, endedAt: rd.endedAt != null ? rd.endedAt : null,
+      listed: new Set((rd.players || []).map((p) => p.id)), rounds: st.store.rounds });
+    if (rd.no === clipR.no) {
+      const key = (x) => `${x.t}|${x.from}|${x.to}|${x.amount}`;
+      const at = new Map(clipR.hits.filter((x) => x.at != null).map((x) => [key(x), x.at]));
+      for (const x of R.hits) x.at = at.has(key(x)) ? at.get(key(x)) : null;
+    }
+    return R;
+  }
+  function modelFor(no) {
+    const rd = st.store && st.store.rounds.find((r) => r.no === no);
+    if (rd) return storeModel(rd);
+    return no === clipR.no && (c.hits || []).length ? clipR : null;
+  }
+
+  const pillText = h('span');
+  const menu = h('div', { class: 'sc-menu', hidden: true });
+  const pill = h('div', { class: 'sc-pill', onclick: () => { st.menu = !st.menu; drawMenu(); } }, pillText, sci('ph:caret-down', 'sc-caret'), menu);
+  const tabs = SC_TABS.map(([key, label]) => h('button', { class: 'sc-tab', onclick: () => { st.tab = key; draw(); } }, label));
+  const body = h('div', { class: 'sc-wbody' });
+  const hint = h('div');
   const el = h('div', { class: 'sc-window' },
-    h('div', { class: 'sc-box sc-top' }, h('h1', null, h('span', null, 'Damage Report')), R.no ? h('div', { class: 'sc-pill' }, h('span', null, `Round ${R.no}`)) : null),
-    h('div', { class: 'sc-wbody' }, report),
-    h('div', { class: 'sc-box sc-hint' }, h('div', null, 'Hover a fight for the breakdown')));
-  return { el, stop: () => { ro.disconnect(); hcClose(); } };
+    h('div', { class: 'sc-box sc-top' }, h('h1', null, h('span', null, 'Damage Report')), pill),
+    h('div', { class: 'sc-box sc-tabs' }, tabs),
+    body,
+    h('div', { class: 'sc-box sc-hint' }, hint));
+  const rounds = () => (st.store ? st.store.rounds.map((r) => r.no) : [clipR.no]).filter((n) => n != null);
+  function drawMenu() {
+    menu.hidden = !st.menu;
+    if (!st.menu) return;
+    fill(menu, rounds().map((no) => h('div', { onclick: () => { if (no !== st.no) { st.no = no; draw(); } } },
+      h('span', { class: 'nw' }, `Round ${no}`), no === st.no ? sci('ph:check') : null)));
+  }
+  const outside = (e) => { if (st.menu && !pill.contains(e.target)) { st.menu = false; drawMenu(); } };
+  document.addEventListener('pointerdown', outside, true);
+  function draw() {
+    if (view) view.stop();
+    hcClose();
+    const R = modelFor(st.no);
+    view = st.tab === 'lobby' ? lobbyView(R, st.no) : st.tab === 'round' ? roundView(R, st.no) : fightsView(R, playFrom, st.no);
+    fill(body, view.el);
+    pillText.textContent = `Round ${st.no}`;
+    pill.hidden = st.no == null;
+    tabs.forEach((b, i) => b.classList.toggle('on', SC_TABS[i][0] === st.tab));
+    hint.textContent = SC_TABS.find((t) => t[0] === st.tab)[2];
+    drawMenu();
+  }
+  draw();
+  if (matchId) {
+    api(`/api/matches/${encodeURIComponent(matchId)}`).then((store) => {
+      if (!store || !Array.isArray(store.rounds) || !store.rounds.length || !el.isConnected) return;
+      st.store = store;
+      if (st.no == null || !store.rounds.some((r) => r.no === st.no)) st.no = st.no != null ? st.no : store.rounds[store.rounds.length - 1].no;
+      draw();
+    }).catch(() => {});
+  }
+  return { el, stop: () => { if (view) view.stop(); hcClose(); document.removeEventListener('pointerdown', outside, true); } };
+}
+
+// SiegeDamageReportLobby, the "Whole lobby" view: every player of the round by team, with their
+// damage (and its share of their team's), damage taken, kills and average damage per round in the
+// match; pointing at one opens their round.
+function lobbyView(R, no) {
+  if (!R || !R.full) return emptyView(no);
+  const ev = R.hits.filter((x) => x.amount > 0);
+  const all = (R.rounds || []).flatMap((r) => r.hits || []);
+  const played = Math.max((R.rounds || []).length, 1);
+  const rows = [...R.players.values()].filter((p) => R.listed.has(p.id)).map((p) => {
+    const dealt = ev.filter((x) => x.from === p.id && x.tt === 'enemy').reduce((a, x) => a + x.amount, 0);
+    const taken = ev.filter((x) => x.to === p.id).reduce((a, x) => a + x.amount, 0);
+    const match = all.filter((x) => x.from === p.id && x.tt === 'enemy').reduce((a, x) => a + (x.amount || 0), 0);
+    const kills = R.deaths.filter((d) => d.killer === p.id && (R.players.get(d.victim) || {}).enemy !== p.enemy).length;
+    return { p, dealt, taken, kills, alive: p.alive !== false, avg: Math.round(match / played) };
+  });
+  const team = (enemy) => {
+    const list = rows.filter((r) => r.p.enemy === enemy).sort((a, b) => b.dealt - a.dealt);
+    const sum = list.reduce((a, r) => a + r.dealt, 0);
+    return list.map((r) => ({ ...r, share: sum ? r.dealt / sum : 0 }));
+  };
+  const head = (label) => h('div', { class: 'sc-box sc-lob-head' }, h('span', { class: 'grow' }, label),
+    tipOn(h('div', { class: 'sc-tipw w24' }, 'DAMAGE'), "Damage dealt this round. The bar is their share of the team's damage"),
+    tipOn(h('div', { class: 'sc-tipw w9 end' }, 'TAKEN'), 'Damage taken this round'),
+    tipOn(h('div', { class: 'sc-tipw w5 end' }, 'K'), 'Kills this round'),
+    tipOn(h('div', { class: 'sc-tipw w9 end' }, 'AVG'), 'Average damage per round this match'));
+  const teams = [['YOUR TEAM', 'blue', team(false)], ['ENEMY TEAM', 'orange', team(true)]];
+  const el = h('div', { class: 'sc-report' }, h('hr'), teams.map(([label, color, list]) => [head(label), h('hr'), list.map((r) => {
+    const row = h('div', { class: `sc-box sc-lob-row${r.p.me ? ' me' : ''}` },
+      h('span', { class: `sc-bar ${color}` }),
+      scOp(r.p.op ? A.opSlug(r.p.op) : null, 26, r.alive ? '' : 'dead'),
+      h('span', { class: 'sc-lob-name' }, r.p.name || ''),
+      h('div', { class: 'sc-lob-dmg' }, h('div', { class: 'track' }, h('div', { class: `fill ${color}`, style: { width: `${r.share * 100}%` } })), h('span', { class: 'v' }, r.dealt)),
+      h('span', { class: 'n9 dim' }, r.taken),
+      h('span', { class: 'n5' }, r.kills),
+      h('span', { class: 'n9 dim' }, r.avg));
+    hcBind(row, () => lobbyPlayer(R, r.p, r.share), 320);
+    return row;
+  }), h('hr')]));
+  return { el, stop: () => {} };
+}
+
+// SiegeDamageReportLobbyPlayer: one player's round. How it ended for them, their damage dealt,
+// taken and share of their team's, who they hit and who hit them (with where on the body, and who
+// died to them), and the kinds of damage they dealt.
+function lobbyPlayer(R, p, share) {
+  const ev = R.hits.filter((x) => x.amount > 0);
+  const dealt = ev.filter((x) => x.from === p.id && x.tt === 'enemy');
+  const taken = ev.filter((x) => x.to === p.id);
+  const sum = (list) => list.reduce((a, x) => a + x.amount, 0);
+  const died = (victim, killer) => R.deaths.some((d) => d.victim === victim && d.killer === killer);
+  const byPlayer = (list, idOf, killed) => {
+    const m = new Map();
+    for (const x of list) { const id = idOf(x); m.set(id, (m.get(id) || 0) + x.amount); }
+    return [...m].map(([id, damage]) => { const q = R.players.get(id); return { id, name: q && q.name != null ? q.name : 'Unknown', enemy: q ? q.enemy : undefined, damage, killed: killed(id) }; })
+      .sort((a, b) => b.damage - a.damage);
+  };
+  const death = R.deaths.find((d) => d.victim === p.id);
+  const last = taken[taken.length - 1];
+  const end = death
+    ? { dead: true, text: `Killed by ${(R.players.get(death.killer) || {}).name || 'unknown'}` }
+    : { dead: false, text: last ? `Survived on ${last.hp} HP` : 'Survived untouched' };
+  const types = [...new Set(dealt.map((x) => x.type))];
+  const part = (label, list, people, none) => h('div', { class: 'sc-lp-sec' }, h('span', { class: 'lab' }, label),
+    people.length
+      ? h('div', { class: 'sc-lp-split' }, h('div', { class: 'fig' }, silhouette(list, { size: 46 })),
+        h('div', { class: 'sc-lp-who' }, people.map((q) => h('div', null,
+          h('span', { class: `trunc ${q.enemy ? 'c-orange' : 'c-blue'}` }, q.name),
+          q.killed ? sci('ph:skull-fill', 'sk') : h('span'),
+          h('span', { class: 'd' }, q.damage)))))
+      : h('span', { class: 'empty' }, none));
+  return h('div', { class: 'sc-lp' },
+    h('div', { class: `sc-lp-head ${p.enemy ? 'orange' : 'blue'}` }, scOp(p.op ? A.opSlug(p.op) : null, 32), h('span', { class: 'nm' }, p.name),
+      h('span', { class: `st ${end.dead ? 'c-bad' : 'c-good'}` }, end.text)),
+    h('div', { class: 'sc-lp-tiles' }, [['Dealt', sum(dealt)], ['Taken', sum(taken)], ['Team share', `${Math.round(share * 100)}%`]]
+      .map(([label, v]) => h('div', null, h('div', { class: 'v' }, v), h('div', { class: 'l' }, label)))),
+    part('DEALT TO', dealt, byPlayer(dealt, (x) => x.to, (id) => died(id, p.id)), 'No damage dealt'),
+    part('TAKEN FROM', taken, byPlayer(taken, (x) => x.from, (id) => died(p.id, id)), 'No damage taken'),
+    h('div', { class: 'sc-lp-types' }, h('span', { class: 'wide' }, 'DAMAGE TYPES'),
+      types.map((t) => tipOn(h('div', { class: 'sc-tipw' }, typeIcon(t, 's16 c-300')), typeLabel(t))),
+      types.length ? null : h('span', null, 'None')));
+}
+
+// SiegeDamageReportRound, the "Round" view: the round's timeline (your hits, the kills and every
+// gadget's hits, with the clock) and each gadget that did damage, by team. Pointing at a mark says
+// what it was; pointing at a gadget marks its hits on the timeline.
+const SC_PREP = 0.12; // the share of the timeline the prep phase gets
+function roundView(R, no) {
+  if (!R || !R.full) return emptyView(no);
+  const me = R.me;
+  const ev = R.hits.filter((x) => x.amount > 0);
+  const deaths = R.deaths.filter((d) => Number.isFinite(d.t)).sort((a, b) => a.t - b.t);
+  const times = [...ev.map((x) => x.t), ...deaths.map((d) => d.t)];
+  const first = times.length ? Math.min(...times) : R.actionAt || R.startedAt || 0;
+  const prep = R.actionAt != null && first < R.actionAt;
+  const span = { start: R.actionAt != null ? R.actionAt : first, prep: prep ? Math.min(R.startedAt != null ? R.startedAt : first, first) : null,
+    end: Math.max(R.endedAt || 0, ...times) };
+  const X = (t) => {
+    const share = span.prep == null ? 1 : 1 - SC_PREP;
+    return span.prep != null && t < span.start ? ((t - span.prep) / Math.max(span.start - span.prep, 1)) * SC_PREP
+      : 1 - share + ((t - span.start) / Math.max(span.end - span.start, 1)) * share;
+  };
+  const labels = R.actionAt == null ? [] : [0, 60000, 120000].map((d) => R.actionAt + d)
+    .filter((t) => t < (R.plantAt != null ? R.plantAt : span.end) - 8000)
+    .map((t) => ({ x: X(t), text: clockText(180000 - (t - R.actionAt)), planted: false }))
+    .concat(R.plantAt != null ? [{ x: X(R.plantAt), text: 'Plant', planted: true }] : []);
+  const team = (id) => ((R.players.get(id) || {}).enemy ? 'enemy' : 'ally');
+  const nameOf = (id) => (id === me ? 'You' : (R.players.get(id) || {}).name || 'Unknown');
+  const clockAt = (t) => { const c = roundClock(R, t); return c ? c.text : ''; };
+  const lastHit = (victim, killer) => { let e = null; for (const x of ev) if (x.to === victim && x.from === killer) e = x; return e; };
+  const near = (a, b) => (a && b ? Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) : Infinity) <= 2;
+  const groups = [];
+  for (const x of ev.filter(isGadget)) {
+    const what = x.item != null ? x.item : x.type;
+    const g = groups.find((q) => q.owner === x.from && (q.hits[0].item != null ? q.hits[0].item : q.hits[0].type) === what && near(q.hits[0].sp, x.sp));
+    if (g) g.hits.push(x);
+    else groups.push({ key: `${x.from}-${what}-${groups.length}`, owner: x.from, hits: [x] });
+  }
+  for (const g of groups) {
+    const x = g.hits[0];
+    const owner = R.players.get(g.owner);
+    Object.assign(g, { team: team(g.owner), name: sourceName(x), ownerName: nameOf(g.owner), op: owner && owner.op ? A.opSlug(owner.op) : null,
+      room: roomOf(x.fromRoom, R.legacy), damage: g.hits.reduce((a, h2) => a + h2.amount, 0), clock: clockAt(x.t),
+      kills: deaths.filter((d) => d.killer === g.owner && g.hits.includes(lastHit(d.victim, g.owner))).length });
+  }
+  const lanes = [
+    ['YOU', ev.filter((x) => x.from === me || x.to === me).map((x, i) => ({ kind: 'hit', key: `h${i}`, x: X(x.t), hit: x, dealt: x.from === me, gadget: isGadget(x) }))],
+    ['KILLS', deaths.map((d, i) => ({ kind: 'kill', key: `k${i}`, x: X(d.t), d }))],
+    ['GADGETS', groups.flatMap((g) => g.hits.map((x, j) => ({ kind: 'gadget', key: `${g.key}-${j}`, x: X(x.t), hit: x, group: g.key })))],
+  ];
+  let hovered = null; // the mark pointed at
+  let lit = null; // the gadget pointed at in the list
+  const marks = [];
+  const info = h('div', { class: 'sc-rt-info' });
+  function drawMarks() {
+    for (const { m, btn, dot } of marks) {
+      btn.classList.toggle('z1', hovered === m.key);
+      if (m.kind === 'kill') {
+        dot.style.transform = hovered === m.key ? 'scale(1.25)' : '';
+        continue;
+      }
+      const diamond = m.kind === 'gadget' || m.gadget;
+      const big = hovered === m.key || (m.kind === 'gadget' && lit === m.group);
+      dot.style.transform = `${diamond ? 'rotate(45deg) ' : ''}${big ? 'scale(1.5)' : ''}`.trim();
+      dot.classList.toggle('dim', m.kind === 'gadget' && lit != null && lit !== m.group);
+    }
+  }
+  function where(x) {
+    if (!x) return {};
+    if (isGadget(x)) return { what: sourceName(x), room: roomOf(x.fromRoom, R.legacy) };
+    const gun = gunOf(R, x);
+    return { what: gun ? gun.name : null, distance: fmtDist(x.dist), room: roomOf(x.room, R.legacy) };
+  }
+  function drawInfo() {
+    const m = lanes.flatMap((l) => l[1]).find((q) => q.key === hovered);
+    if (!m) { fill(info, h('span', null, 'Hover a mark for the hit or kill, and where it happened')); return; }
+    const p = m.kind === 'kill'
+      ? { clock: clockAt(m.d.t), actor: m.d.killer, verb: m.d.hs ? 'headshot' : 'killed', target: m.d.victim, ...where(lastHit(m.d.victim, m.d.killer)) }
+      : { clock: clockAt(m.hit.t), actor: m.hit.from, verb: 'hit', amount: `${m.hit.amount} dmg`, target: m.hit.to, ...where(m.hit) };
+    const who = (id) => h('span', { class: `trunc ${team(id) === 'enemy' ? 'c-orange' : 'c-blue'}` }, nameOf(id));
+    fill(info,
+      h('div', { class: 'l1' }, h('span', { class: 'shrink-0 c-300' }, p.clock), h('span', null, '·'), who(p.actor), h('span', { class: 'shrink-0' }, p.verb), who(p.target),
+        p.amount ? [h('span', null, '·'), h('span', { class: 'shrink-0 c-200' }, p.amount)] : null),
+      h('div', { class: 'l2' }, p.what ? h('span', { class: 'shrink-0 up c-300' }, p.what) : null, p.distance ? h('span', { class: 'shrink-0 c-500' }, p.distance) : null,
+        roomEl(p.room, 'c-500')));
+  }
+  const point = (key) => { if (hovered === key) return; hovered = key; drawMarks(); drawInfo(); };
+  const laneEls = lanes.map(([label, list]) => h('div', { class: 'sc-rt-lane' }, h('span', { class: 'sc-rt-lab' }, label),
+    h('div', { class: 'sc-rt-track' },
+      span.prep != null ? h('div', { class: 'sc-rt-prep', style: { width: `${SC_PREP * 100}%` } }) : null,
+      list.map((m) => {
+        let dot;
+        if (m.kind === 'kill') dot = sci('ph:skull-fill', `s14 ${team(m.d.victim) === 'enemy' ? 'c-blue' : 'c-orange'}${m.d.victim === me ? ' ring' : ''}`);
+        else {
+          const other = m.kind === 'hit' ? (m.dealt ? m.hit.to : m.hit.from) : null;
+          const color = m.kind === 'gadget' ? (team(m.hit.from) === 'enemy' ? 'orange' : 'blue')
+            : other === me || team(other) === 'ally' ? 'grey' : m.dealt ? 'blue' : 'orange';
+          dot = h('span', { class: `sc-dot ${color}${m.kind === 'gadget' || m.gadget ? ' diamond' : ''}` });
+        }
+        const btn = h('button', { class: 'sc-mk', style: { left: `${m.x * 100}%` }, onmouseenter: () => point(m.key) }, dot);
+        marks.push({ m, btn, dot });
+        return btn;
+      }))));
+  const head = (label) => h('div', { class: 'sc-box sc-lob-head' }, h('span', { class: 'grow' }, label),
+    tipOn(h('div', { class: 'sc-tipw w9 end' }, 'DMG'), 'Damage the gadget dealt'), h('span', { class: 'w4' }),
+    tipOn(h('div', { class: 'sc-tipw w9 end' }, 'AT'), 'When it first went off'));
+  const gadgetRow = (g, color) => {
+    const kills = g.kills ? tipOn(h('div', { class: 'sc-tipw w4 end' }, sci('ph:skull-fill', 's14 c-bad')), g.kills > 1 ? `Got ${g.kills} kills` : 'Got a kill') : h('div', { class: 'sc-tipw w4 end' });
+    return h('div', { class: 'sc-box sc-gad-row', onmouseenter: () => { lit = g.key; drawMarks(); }, onmouseleave: () => { lit = null; drawMarks(); } },
+      h('span', { class: `sc-bar ${color}` }),
+      itemImage({ item: g.hits[0].item, type: g.hits[0].type, op: g.op }, null, 'w8'),
+      h('div', { class: 'sc-gad-txt' }, h('span', { class: 'nm' }, g.name),
+        h('span', { class: 'sub' }, roomEl(g.room, 'c-500'), h('span', { class: 'shrink-0' }, '·'), h('span', { class: 'own' }, g.ownerName))),
+      h('span', { class: 'dmg' }, g.damage), kills, h('span', { class: 'at' }, g.clock));
+  };
+  const el = h('div', { class: 'sc-report' }, h('hr'),
+    h('div', { class: 'sc-box sc-rt' },
+      h('div', { class: 'sc-rt-legend' }, h('span', { class: 'wide' }, 'ROUND TIMELINE'),
+        h('span', { class: 'keys' }, h('span', null, h('span', { class: 'd6 blue' }), 'YOURS'), h('span', null, h('span', { class: 'd6 orange' }), 'THEIRS'))),
+      h('div', { class: 'sc-rt-lanes', onmouseleave: () => point(null) }, laneEls),
+      h('div', { class: 'sc-rt-times' }, span.prep != null ? h('span', { class: 'prep' }, 'PREP') : null,
+        labels.map((l) => h('span', { class: `lbl${l.planted ? ' c-warn' : ''}`, style: { left: `${l.x * 100}%` } }, l.planted ? sci('mdi:bomb') : l.text))),
+      info),
+    h('hr'),
+    h('div', { class: 'sc-list sc-list-plain' }, [['ENEMY GADGETS', 'orange', 'enemy'], ["YOUR TEAM'S GADGETS", 'blue', 'ally']].map(([label, color, side]) => {
+      const list = groups.filter((g) => g.team === side);
+      return [head(label), h('hr'), list.length ? list.map((g) => gadgetRow(g, color)) : h('div', { class: 'sc-box sc-gad-empty' }, 'No gadget damage this round'), h('hr')];
+    })));
+  drawMarks();
+  drawInfo();
+  return { el, stop: () => {} };
 }
 
 // SiegeDamageReportItem: one row (your damage and kill on the left, theirs on the right, their
