@@ -305,7 +305,7 @@ namespace SiegeClipsSetup
         bool busy;
         string exe;
 
-        public SetupForm(Options o) : base("Siege Clips", 580, 470) { this.o = o; ShowOptions(); }
+        public SetupForm(Options o) : base("Siege Clips", 580, 490) { this.o = o; ShowOptions(); }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
@@ -348,11 +348,12 @@ namespace SiegeClipsSetup
             tDesktop = new Toggle("Desktop shortcut", null, o.Desktop);
             card.Add(tDesktop);
             var folder = new InfoRow("Folder", o.Dir);
+            folder.Height = Theme.S(56);
             card.Add(folder);
+            // stats.cc's extra small button: 28px tall, 8px either side of the text.
             var change = new Btn("Change", false);
-            change.Font = Theme.Font(13, false);
-            change.Size = new Size(Theme.S(80), Theme.S(28));
-            change.Location = new Point(folder.Width - Theme.S(14) - change.Width, (folder.Height - change.Height) / 2);
+            change.Size = new Size(TextRenderer.MeasureText(change.Text, change.Font, Size.Empty, TextFormatFlags.NoPadding).Width + Theme.S(16), Theme.S(28));
+            change.Location = new Point(folder.Width - Theme.S(16) - change.Width, (folder.Height - change.Height) / 2);
             change.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             folder.Controls.Add(change);
             folder.Side = change;

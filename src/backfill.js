@@ -6,16 +6,24 @@
 // are only read.
 const fs = require('fs');
 const path = require('path');
-const { MatchTracker } = require('./match-tracker');
+const { MatchTracker, deathList } = require('./match-tracker');
 const { parseLine } = require('./overlay-feed');
+const { HIT_DETAILS } = require('./util');
 
 const DAY = 86400000;
 // Event types the tracker does not use: skipped before parsing, they are most of the log.
 const SKIP = /"type":"(player_ping_updated|player_score_changed|player_stats_changed|player_observation_tool_changed|chat_message)"/;
 
-// Older clips: no hit list at all (newer ones have one, empty or not), and kills to find them by.
+// Clips with kills to find their round by whose hits are missing or hold less than the app keeps
+// now (hitsV, see util.js). Each clip is looked up once for each version (hitsLook; hitsChecked
+// was the first). An export keeps the hits it was made with: its times may be retimed or sped up.
 function needsHits(c) {
-  return !c.hitsChecked && !Array.isArray(c.hits) && Array.isArray(c.kills) && c.kills.length > 0 && Number.isFinite(c.recordedAt);
+  if (!Array.isArray(c.kills) || !c.kills.length || !Number.isFinite(c.recordedAt)) return false;
+  const have = Array.isArray(c.hits) ? c.hitsV || 1 : 0;
+  const looked = c.hitsLook || (c.hitsChecked ? 1 : 0);
+  if (have >= HIT_DETAILS || looked >= HIT_DETAILS) return false;
+  if (have && c.kind !== 'auto' && c.kind !== 'manual') return false;
+  return true;
 }
 
 // overlayed-<UTC date>.log files in every overlayed app folder (or the one set in the settings).
@@ -87,8 +95,9 @@ function findRound(c, rounds) {
     && names.every((n) => r.kills.some((k) => k.victim === n))) || null;
 }
 
-// The clip's hits and kills from its round. Times in the clip come from the kills, whose times are
-// known both in the clip and in the game. Between two kills the clip may have a cut: a hit then
+// The clip's hits and kills from its round, with the round's players, deaths and clock for the damage
+// report. Times in the clip come from the kills, whose times are known both in the clip and in the
+// game. Between two kills the clip may have a cut: a hit then
 // belongs to the part around the kill before (it ends postRoll seconds after that kill) or the one
 // around the kill after, and a hit in the cut-out time goes on the cut, as the clipper places them.
 function hitsFrom(c, r, { postRoll = 3 } = {}) {
@@ -119,14 +128,8 @@ function hitsFrom(c, r, { postRoll = 3 } = {}) {
     const p = t <= pairs[0].rk.t ? pairs[0] : pairs[pairs.length - 1];
     return (t - p.off) / 1000;
   };
-  const hits = [];
-  for (const hit of r.hits || []) {
-    const at = clipTime(hit.t);
-    if (at < -15 || at > (c.duration || 0) + 1) continue;
-    const { t, ...rest } = hit;
-    hits.push({ ...rest, at: Math.round(at * 100) / 100 });
-  }
-  hits.sort((a, b) => a.at - b.at);
+  const hits = (r.hits || []).map((hit) => ({ ...hit, at: Math.round(clipTime(hit.t) * 100) / 100 }));
+  hits.sort((a, b) => a.at - b.at || a.t - b.t);
   const kills = c.kills.map((k) => {
     const p = pairs.find((pp) => pp.x.k === k);
     if (!p) return k;
@@ -140,7 +143,13 @@ function hitsFrom(c, r, { postRoll = 3 } = {}) {
       kind: k.kind || rk.kind || null,
     };
   });
-  return { hits, kills };
+  return {
+    hits,
+    kills,
+    players: r.players || null,
+    deaths: deathList(r),
+    round: { actionAt: r.actionAt != null ? r.actionAt : null, plantAt: r.plantAt != null ? r.plantAt : null },
+  };
 }
 
 const utcDate = (ms) => new Date(ms).toISOString().slice(0, 10);

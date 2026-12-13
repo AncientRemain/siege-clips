@@ -19,11 +19,14 @@ namespace SiegeClipsSetup
 {
     static class Theme
     {
-        public static readonly Color Bar = Rgb(0x0f0f10), Page = Rgb(0x19191a), Card = Rgb(0x232324), Edge = Rgb(0x282829),
-            Line = Rgb(0x333234), LineStrong = Rgb(0x464547), Raised = Rgb(0x2b2b2c), RaisedHover = Rgb(0x333234), Inset = Rgb(0x1e1e1f),
-            Text = Rgb(0xf2f2f2), Text2 = Rgb(0xbfbfbf), Text3 = Rgb(0x8c8c8c), Gold = Rgb(0xd9b987), GoldHover = Rgb(0xe6cba1),
-            GoldSoft = Rgb(0x3b362e), GoldSoftHover = Rgb(0x48412f), GoldLine = Rgb(0x6d5e49), GoldLineHover = Rgb(0x8c785a),
-            Bad = Rgb(0xdb5757), Good = Rgb(0x36d399), Warn = Rgb(0xddc455), Knob = Rgb(0x3a393b), Close = Rgb(0xc42b1c);
+        // stats.cc's own colours: its base greys (800 the darkest to 100), its contrast greys (100 the lightest
+        // to 900), its gold (primary 100, 300 and 500), and its success, warning, error and critical.
+        public static readonly Color Bar = Rgb(0x0f0f10), Page = Rgb(0x19191a), Inset = Rgb(0x1e1e1f), Card = Rgb(0x232324),
+            Edge = Rgb(0x282829), Group = Rgb(0x2e2d2e), Line = Rgb(0x333234),
+            Text = Rgb(0xf2f2f2), Knob = Rgb(0xe6e6e6), ButtonText = Rgb(0xcccccc), Text2 = Rgb(0xbfbfbf), KnobEdge = Rgb(0xa6a6a6),
+            Hint = Rgb(0x999999), Text3 = Rgb(0x8c8c8c), White = Rgb(0xffffff),
+            Gold = Rgb(0xd9ba87), GoldLink = Rgb(0xcfa868), GoldDeep = Rgb(0xc59649),
+            Good = Rgb(0x36d399), Warn = Rgb(0xddc455), Bad = Rgb(0xdb5757), Close = Rgb(0xd42b2b);
 
         public static float Scale = 1f;
         public static int S(double v) { return (int)Math.Round(v * Scale); }
@@ -32,6 +35,8 @@ namespace SiegeClipsSetup
         {
             return Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
         }
+        // A colour at some strength, as stats.cc's gold at 15% and the like.
+        public static Color A(Color c, double strength) { return Color.FromArgb((int)Math.Round(strength * 255), c); }
 
         static readonly Dictionary<string, Font> fonts = new Dictionary<string, Font>();
         public static Font Font(float px, bool strong)
@@ -83,6 +88,12 @@ namespace SiegeClipsSetup
             Font = Theme.Font(14, false);
         }
         protected Color Under { get { return Parent != null ? Parent.BackColor : Theme.Page; } }
+        // What is under the control. A row of a card paints the card there, so its rounded corners and edge show.
+        protected void PaintUnder(Graphics g)
+        {
+            var card = Parent as Card;
+            if (card != null) card.PaintCard(g, Location); else g.Clear(Under);
+        }
     }
 
     class Btn : Drawn
@@ -95,7 +106,7 @@ namespace SiegeClipsSetup
             Primary = primary;
             Cursor = Cursors.Hand;
             TabStop = true;
-            Size = new Size(Math.Max(Theme.S(92), TextRenderer.MeasureText(text, Font).Width + Theme.S(30)), Theme.S(34));
+            Size = new Size(Math.Max(Theme.S(92), TextRenderer.MeasureText(text, Font, Size.Empty, TextFormatFlags.NoPadding).Width + Theme.S(24)), Theme.S(34));
         }
         public void PerformClick() { if (Enabled) OnClick(EventArgs.Empty); }
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
@@ -114,13 +125,25 @@ namespace SiegeClipsSetup
             g.Clear(Under);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             bool h = hover && Enabled;
-            Color bg = Primary ? (h ? Theme.GoldSoftHover : Theme.GoldSoft) : (h ? Theme.RaisedHover : Theme.Raised);
-            Color edge = Primary ? (h ? Theme.GoldLineHover : Theme.GoldLine) : (h ? Theme.LineStrong : Theme.Line);
-            Color fg = Primary ? (h ? Theme.GoldHover : Theme.Gold) : Theme.Text;
-            if (!Enabled) fg = Theme.Mix(fg, bg, 0.55);
+            Color bg, edge, fg;
+            if (Primary)
+            {
+                // stats.cc's primary button: its deep gold at 15% (30% under the mouse), a gold edge at 30%, gold
+                // text; switched off, 10% and 15% with the text at 60%.
+                bg = Theme.A(Theme.GoldDeep, !Enabled ? .10 : h ? .30 : .15);
+                edge = Theme.A(Theme.Gold, Enabled ? .30 : .15);
+                fg = Enabled ? Theme.Gold : Theme.Mix(Theme.Mix(Under, Theme.GoldDeep, .10), Theme.Gold, .60);
+            }
+            else
+            {
+                // Its plain button: grey with a lighter edge, the text gold under the mouse, all at half when off.
+                bg = Theme.Group;
+                edge = Theme.Line;
+                fg = h ? Theme.Gold : Theme.ButtonText;
+                if (!Enabled) { bg = Theme.Mix(Under, bg, .5); edge = Theme.Mix(Under, edge, .5); fg = Theme.Mix(Under, fg, .5); }
+            }
             if (Focused && ShowFocusCues) edge = Theme.Gold;
-            var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            using (var path = Theme.Round(r, Theme.S(4)))
+            using (var path = Theme.Round(new RectangleF(0, 0, Width - 1, Height - 1), Theme.S(6) - 0.5f))
             {
                 using (var b = new SolidBrush(bg)) g.FillPath(b, path);
                 using (var p = new Pen(edge)) g.DrawPath(p, path);
@@ -130,10 +153,10 @@ namespace SiegeClipsSetup
         }
     }
 
-    // A row with a label, an optional hint under it and a switch at the right, like Siege Clips' settings.
+    // A row with a label, an optional hint under it and a switch at the right, like stats.cc's settings rows.
     class Toggle : Drawn
     {
-        bool on;
+        bool on, hover;
         public string Hint;
         public event EventHandler Changed;
         public Toggle(string text, string hint, bool value)
@@ -143,43 +166,56 @@ namespace SiegeClipsSetup
             on = value;
             Cursor = Cursors.Hand;
             TabStop = true;
-            Height = Theme.S(hint == null ? 46 : 58);
+            Height = Theme.S(hint == null ? 52 : 72);
         }
         public bool On { get { return on; } set { if (on == value) return; on = value; Invalidate(); if (Changed != null) Changed(this, EventArgs.Empty); } }
         protected override void OnClick(EventArgs e) { On = !On; base.OnClick(e); }
         protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Space) { e.Handled = true; On = !On; } base.OnKeyDown(e); }
         protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
         protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.Clear(Under);
+            PaintUnder(g);
             int pad = Theme.S(16);
-            int tw = Theme.S(34), th = Theme.S(18);
+            int tw = Theme.S(48), th = Theme.S(24);
             int textW = Width - pad * 3 - tw;
             if (Hint == null)
                 Theme.Draw(g, Text, Theme.Font(14, false), new Rectangle(pad, 0, textW, Height), Theme.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
             else
             {
-                int top = (Height - Theme.S(38)) / 2;
-                Theme.Draw(g, Text, Theme.Font(14, false), new Rectangle(pad, top, textW, Theme.S(19)), Theme.Text, TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
-                Theme.Draw(g, Hint, Theme.Font(13, false), new Rectangle(pad, top + Theme.S(21), textW, Theme.S(18)), Theme.Text2, TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+                int top = Theme.S(14);
+                Theme.Draw(g, Text, Theme.Font(14, false), new Rectangle(pad, top, textW, Theme.S(20)), Theme.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+                Theme.Draw(g, Hint, Theme.Font(12, false), new Rectangle(pad, top + Theme.S(24), textW, Theme.S(20)), Theme.Hint, TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
             }
+            // stats.cc's toggle: a 48x24 box with a faint edge, grey or deep gold, and a 16px knob that moves
+            // 24px to the right when it is on and turns white under the mouse.
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            var track = new RectangleF(Width - pad - tw, (Height - th) / 2f, tw, th);
-            using (var path = Theme.Round(track, th / 2f))
-            using (var b = new SolidBrush(on ? Theme.GoldLine : Theme.Knob))
-                g.FillPath(b, path);
+            int x = Width - pad - tw, y = (Height - th) / 2;
+            float r = Theme.S(6) - 0.5f;
+            using (var path = Theme.Round(new RectangleF(x, y, tw - 1, th - 1), r))
+            {
+                using (var b = new SolidBrush(on ? Theme.GoldDeep : Theme.Line)) g.FillPath(b, path);
+                using (var p = new Pen(Theme.A(Theme.Text3, .3))) g.DrawPath(p, path);
+            }
             if (Focused && ShowFocusCues)
-                using (var path = Theme.Round(new RectangleF(track.X - 1.5f, track.Y - 1.5f, track.Width + 3, track.Height + 3), th / 2f + 1.5f))
+                using (var path = Theme.Round(new RectangleF(x - 2, y - 2, tw + 3, th + 3), r + 2))
                 using (var p = new Pen(Theme.Gold)) g.DrawPath(p, path);
-            float k = Theme.S(12), inset = Theme.S(3);
-            float kx = on ? track.Right - inset - k : track.X + inset;
-            using (var b = new SolidBrush(on ? Theme.Gold : Theme.Text2)) g.FillEllipse(b, kx, track.Y + inset, k, k);
+            int k = Theme.S(16);
+            int kx = x + Theme.S(5) + (on ? Theme.S(24) : 0), ky = y + Theme.S(3);
+            using (var path = Theme.Round(new RectangleF(kx, ky, k - 1, k - 1), r))
+            {
+                using (var b = new SolidBrush(hover ? Theme.White : Theme.Knob)) g.FillPath(b, path);
+                using (var p = new Pen(Theme.KnobEdge)) g.DrawPath(p, path);
+            }
+            g.SmoothingMode = SmoothingMode.None;
         }
     }
 
-    // A flat card: rows stacked from the top, a 1px line between them, a 1px edge around.
+    // A group of rows, as stats.cc groups its settings: rows on its card grey, 1px apart, a 1px edge around
+    // and 8px corners, the lines and the edge a little lighter.
     class Card : Panel
     {
         readonly List<Control> rows = new List<Control>();
@@ -200,19 +236,22 @@ namespace SiegeClipsSetup
             Controls.Add(c);
             Height = c.Bottom + 1;
         }
-        protected override void OnPaint(PaintEventArgs e)
+        protected override void OnPaint(PaintEventArgs e) { PaintCard(e.Graphics, Point.Empty); }
+        // The card, drawn from a point in it: its rows call this too, so their corners show the card's.
+        public void PaintCard(Graphics g, Point at)
         {
-            var g = e.Graphics;
             g.Clear(Parent != null ? Parent.BackColor : Theme.Page);
+            g.TranslateTransform(-at.X, -at.Y);
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var path = Theme.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), Theme.S(6)))
+            using (var path = Theme.Round(new RectangleF(0, 0, Width - 1, Height - 1), Theme.S(8) - 0.5f))
             {
                 using (var b = new SolidBrush(Theme.Card)) g.FillPath(b, path);
-                using (var p = new Pen(Theme.Edge)) g.DrawPath(p, path);
+                using (var p = new Pen(Theme.Group)) g.DrawPath(p, path);
             }
             g.SmoothingMode = SmoothingMode.None;
-            using (var p = new Pen(Theme.Line))
+            using (var p = new Pen(Theme.Group))
                 for (int i = 1; i < rows.Count; i++) g.DrawLine(p, 1, rows[i].Top - 1, Width - 2, rows[i].Top - 1);
+            g.ResetTransform();
         }
     }
 
@@ -220,12 +259,12 @@ namespace SiegeClipsSetup
     class InfoRow : Drawn
     {
         public string Label;
-        public InfoRow(string label, string value) { Label = label; Text = value; Height = Theme.S(46); }
+        public InfoRow(string label, string value) { Label = label; Text = value; Height = Theme.S(48); }
         public Control Side;
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.Clear(Under);
+            PaintUnder(g);
             int pad = Theme.S(16), lw = Theme.S(70);
             int right = Side != null ? Side.Left - Theme.S(10) : Width - pad;
             Theme.Draw(g, Label, Theme.Font(14, false), new Rectangle(pad, 0, lw, Height), Theme.Text2, TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
@@ -242,7 +281,7 @@ namespace SiegeClipsSetup
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.Clear(Theme.Raised);
+            g.Clear(Theme.Line);
             int w = (int)Math.Round(Width * value);
             if (w > 0) using (var b = new SolidBrush(Theme.Gold)) g.FillRectangle(b, 0, 0, w, Height);
         }
@@ -273,11 +312,13 @@ namespace SiegeClipsSetup
             linkRect = Rectangle.Empty;
             if (!string.IsNullOrEmpty(Link))
             {
+                // stats.cc's link: its lighter gold, bold.
+                var lf = Theme.Font(13, true);
                 int lx = x + tw + Theme.S(8);
-                int lw = TextRenderer.MeasureText(g, Link, f, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width;
+                int lw = TextRenderer.MeasureText(g, Link, lf, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width;
                 linkRect = new Rectangle(lx, 0, lw, Height);
-                if (under == null) under = new Font(f, FontStyle.Underline);
-                Theme.Draw(g, Link, overLink ? under : f, linkRect, overLink ? Theme.GoldHover : Theme.Gold, TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+                if (under == null) under = new Font(lf, FontStyle.Underline);
+                Theme.Draw(g, Link, overLink ? under : lf, linkRect, Theme.GoldLink, TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
             }
         }
         protected override void OnMouseMove(MouseEventArgs e)
@@ -317,7 +358,7 @@ namespace SiegeClipsSetup
             for (int i = 0; i < 2; i++)
             {
                 var r = BoxOf(i);
-                if (hot == i) using (var b = new SolidBrush(i == 1 ? Theme.Close : Theme.Raised)) g.FillRectangle(b, r);
+                if (hot == i) using (var b = new SolidBrush(i == 1 ? Theme.Close : Theme.Line)) g.FillRectangle(b, r);
                 float cx = r.X + r.Width / 2f, cy = r.Y + r.Height / 2f, h = Theme.S(5);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 using (var p = new Pen(hot == i ? Theme.Text : Theme.Text2, Math.Max(1f, Theme.Scale)))

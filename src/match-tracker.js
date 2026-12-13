@@ -5,7 +5,7 @@
 // (kill count, ace, clutch, win). Modes without rounds (deathmatch and the like) are judged per
 // kill streak, once no kill has followed for a while.
 const { EventEmitter } = require('events');
-const { titleCase, cleanRoom, weaponName } = require('./util');
+const { titleCase, cleanRoom, fixText, roomText, weaponName } = require('./util');
 
 // round_teams.ending_state from the overlay's own database: 2 and 8 lose, 3-6 win.
 const WIN_STATES = new Set([3, 4, 5, 6, 7]);
@@ -61,6 +61,21 @@ function inferredKills(kills, counterTimes) {
 }
 
 const MELEE_TYPES = new Set(['melee', 'melee-pushback', 'melee_gadget']);
+// Damage that is not a gadget's, as stats.cc's damage report tells them apart: only these get a
+// distance and a height between the two players (a grenade's or a trap's would mean nothing).
+const OWN_DAMAGE = new Set(['bullet', 'supressive-fire', 'melee', 'melee_gadget', 'melee-finisher', 'melee-pushback', 'taser-shield', 'blowtorch', 'breach-kick', 'body-contact', 'interrogation', 'falling', 'downed', 'regeneration', 'cleanup', 'reverse-friendly-fire', 'unknown', 'invalid']);
+const spot = (p) => (p && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z) ? p : null);
+const roomOf = (p) => (p && p.roomName && p.roomName.value ? roomText(p.roomName.value) : null);
+// A player's two guns with their attachments, for the weapon names in the damage report.
+const SLOTS = [['Sight', 'sight'], ['Barrel', 'barrel'], ['Grip', 'grip'], ['Under barrel', 'underbarrel']];
+// Who killed whom in a round, by player id, as a clip keeps it.
+const deathList = (r) => (r.deaths || []).map((d) => ({ t: d.t, victim: d.victimId, killer: d.killerId, hs: !!d.headshot }));
+function gunsOf(loadout) {
+  if (!loadout) return [];
+  return [loadout.primaryWeapon, loadout.secondaryWeapon]
+    .filter((w) => w && w.name && w.name.value)
+    .map((w) => ({ name: fixText(w.name.value), att: SLOTS.filter(([, k]) => w[k] && w[k].value).map(([slot, k]) => [slot, fixText(w[k].value)]) }));
+}
 const NOT_GADGET_TYPES = new Set(['bullet', 'melee', 'melee-pushback', 'melee_gadget', 'falling', 'invalid', 'break-wall']);
 const THROWN = /FRAG|IMPACT|CLAYMORE|NITRO|BREACH CHARGE|SMOKE GRENADE|STUN|EMP|GAS GRENADE|BARBED|PROXIMITY/i;
 
@@ -177,7 +192,7 @@ class MatchTracker extends EventEmitter {
       case 'player_died': this.onDied(c, t, live); break;
       case 'player_kills_changed': this.onKillsChanged(c, t); break;
       case 'player_downed': this.onDowned(c, t); break;
-      case 'defuser_planted': this.onObjective('plant', c, t); break;
+      case 'defuser_planted': this.onPlant(t); this.onObjective('plant', c, t); break;
       case 'defuser_sabotaged': this.onObjective('defuse', c, t); break;
       case 'round_ended': this.onRoundEnded(c, t, live); break;
       default: break;
@@ -269,6 +284,15 @@ class MatchTracker extends EventEmitter {
   onPhase(phase, t) {
     this.phase = phase;
     if ((phase === 'prep' || phase === 'action') && (!this.round || this.round.ended)) this.startRound(t);
+    // When the action phase began, for the round clock (3:00 down, or 0:45 once the defuser is in).
+    if (phase === 'action' && this.round && !this.round.ended && this.round.actionAt == null) this.round.actionAt = t;
+  }
+
+  // The round's first defuser plant, by anyone: the round clock then counts the defuser's time.
+  onPlant(t) {
+    if (!this.match) return;
+    const r = this.ensureRound(t);
+    if (r.plantAt == null) r.plantAt = t;
   }
 
   startRound(t) {
@@ -320,6 +344,8 @@ class MatchTracker extends EventEmitter {
     r.alive.delete(c.playerId);
     r.deaths.push({
       t,
+      victimId: c.playerId,
+      killerId: c.instigatorPlayerId != null ? c.instigatorPlayerId : null,
       victim: victim ? victim.name : null,
       victimOperator: victim ? victim.operator || null : null,
       killer: killer ? killer.name : null,
@@ -401,12 +427,21 @@ class MatchTracker extends EventEmitter {
       if (pl.operatorName && pl.operatorName.value) p.operator = titleCase(pl.operatorName.value);
       if (pl.loadout) p.loadout = pl.loadout;
     }
+    // The round's players, for the names, operators and guns in the damage report.
+    const ids = (c.players || []).map((pl) => pl.playerId).filter((id) => this.players.has(id));
+    if (!ids.length) for (const [id, p] of this.players) if (!p.left && (p.team === 0 || p.team === 1)) ids.push(id);
+    r.players = ids.map((id) => {
+      const p = this.players.get(id);
+      return { id, name: p.name || null, op: p.operator || null, enemy: id === this.localId ? false : this.isEnemy(p), me: id === this.localId, guns: gunsOf(p.loadout) };
+    });
     if (me) r.operator = me.operator || r.operator;
     // Hit details for each kill from the round's damage log.
     const dmg = Array.isArray(c.damageEvents) ? c.damageEvents : [];
     let dealt = 0;
     for (const d of dmg) if (d.instigatorPlayerId === this.localId && d.damageTeamType === 'enemy') dealt += d.damageAmount || 0;
     r.damage = dealt;
+    // Which of your items (gun, gadget) made each kill, to name the rest of your hits with them.
+    const itemWeapon = new Map();
     for (const k of r.kills) {
       const hits = dmg.filter((d) => d.instigatorPlayerId === this.localId && d.receiverPlayerId === k.victimId && (d.damageTime || 0) <= k.t + 1000);
       const last = hits[hits.length - 1];
@@ -424,15 +459,22 @@ class MatchTracker extends EventEmitter {
       k.weapon = weaponForKill(k, me && me.loadout);
       k.kind = killKind(k.damageType) || (k.weapon ? 'gun' : null);
       if (!k.operator) k.operator = r.operator || null;
+      if (last && last.damageItemId != null && k.weapon) itemWeapon.set(String(last.damageItemId), k.weapon);
     }
-    // Hits on enemies (anyone's) and on you, for the health counter in the clip.
+    // Your hits, hits on you and hits on enemies (anyone's): the damage report's fights, the credit
+    // for kills and the health counter in the clip.
     r.hits = [];
     for (const d of dmg) {
       const to = this.players.get(d.receiverPlayerId);
       const toMe = d.receiverPlayerId === this.localId;
-      if (!toMe && !(to && this.isEnemy(to))) continue;
+      const toEnemy = toMe ? false : to ? this.isEnemy(to) : null;
+      if (!toMe && !toEnemy && d.instigatorPlayerId !== this.localId) continue;
       if (!Number.isFinite(d.damageTime) || !Number.isFinite(d.remainingHealth)) continue;
       const from = this.players.get(d.instigatorPlayerId);
+      const a = spot(d.damageSourceLocation);
+      const b = spot(d.damageHitLocation);
+      const direct = OWN_DAMAGE.has(d.damageType) && a && b;
+      const item = d.damageItemId != null ? String(d.damageItemId) : null;
       r.hits.push({
         t: d.damageTime,
         to: d.receiverPlayerId,
@@ -444,12 +486,23 @@ class MatchTracker extends EventEmitter {
         byMe: d.instigatorPlayerId === this.localId,
         fromEnemy: from ? this.isEnemy(from) : null,
         toMe,
+        toEnemy,
+        tt: d.damageTeamType || null,
         amount: d.damageAmount || 0,
+        pre: Number.isFinite(d.preDamageHealth) ? d.preDamageHealth : null,
         hp: Math.max(0, d.remainingHealth),
         max: d.maxHealth || 100,
         state: d.healthState || null,
         zone: d.damageHitZone || null,
         type: d.damageType || null,
+        // Where it happened: the room each player was in, how far apart and who was higher.
+        room: roomOf(d.damageHitLocation),
+        fromRoom: roomOf(d.damageSourceLocation),
+        dist: direct ? Math.round(Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) * 100) / 100 : null,
+        elev: direct && a.z - b.z > 2.5 ? 'above' : direct && b.z - a.z > 2.5 ? 'below' : null,
+        item,
+        src: d.damageSourceId != null ? String(d.damageSourceId) : null,
+        weapon: (d.instigatorPlayerId === this.localId && item && itemWeapon.get(item)) || null,
       });
     }
     this.emit('round-ended', { no: r.no, won: r.won, kills: r.kills.length });
@@ -538,8 +591,11 @@ class MatchTracker extends EventEmitter {
         named: named.map((d) => d.victim),
       },
       match: this.match ? { ...this.match } : null,
-      round: { no: r.no, side: r.side, won: r.won, damage: r.damage || 0 },
-      hits: r.hits.filter((h) => spans.some((sp) => h.t >= sp.start - 15000 && h.t <= sp.end)),
+      round: { no: r.no, side: r.side, won: r.won, damage: r.damage || 0, actionAt: r.actionAt != null ? r.actionAt : null, plantAt: r.plantAt != null ? r.plantAt : null },
+      // The whole round's fights, as stats.cc's damage report shows them.
+      hits: r.hits.slice(),
+      players: r.players || [],
+      deaths: deathList(r),
       player: { name: me ? me.name : null, operator: r.operator || (me && me.operator) || null, weapon: (kills[0] && kills[0].weapon) || weaponOf(me) },
       kills: kills.map((k) => ({ ...k })),
     });
@@ -654,4 +710,4 @@ class MatchTracker extends EventEmitter {
   }
 }
 
-module.exports = { MatchTracker, DEFAULT_RULES, mergeWindows, highlightTitle, WIN_STATES, killKind, weaponForKill };
+module.exports = { MatchTracker, DEFAULT_RULES, mergeWindows, highlightTitle, WIN_STATES, killKind, weaponForKill, deathList };

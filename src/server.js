@@ -8,7 +8,7 @@ const http = require('http');
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.mp4': 'video/mp4',
-  '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8',
+  '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.webp': 'image/webp',
 };
 
 function send(res, code, body, type = 'application/json; charset=utf-8') {
@@ -97,6 +97,13 @@ function createServer({ uiDir, token, api, port = 0 }) {
         res.writeHead(200, { 'Content-Type': MIME['.svg'], 'Cache-Control': 'max-age=604800', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'" });
         return res.end(fs.readFileSync(file));
       }
+      // Siege's weapon and gadget pictures for the damage report, from stats.cc's image server.
+      if ((m = /^\/gameasset\/([0-9A-F]{4,16}|question_mark)\.webp$/.exec(p))) {
+        const file = api.gameAsset ? await api.gameAsset(m[1]) : null;
+        if (!file) return send(res, 404, { error: 'No picture' });
+        res.writeHead(200, { 'Content-Type': MIME['.webp'], 'Cache-Control': 'max-age=604800' });
+        return res.end(fs.readFileSync(file));
+      }
       if ((m = /^\/thumb\/([\w-]+)$/.exec(p))) {
         const file = api.thumbFile(m[1]);
         return file ? sendFile(req, res, file, MIME['.jpg']) : send(res, 404, { error: 'No thumbnail' });
@@ -112,6 +119,7 @@ function createServer({ uiDir, token, api, port = 0 }) {
 
       if (p === '/api/state' && method === 'GET') return send(res, 200, api.state());
       if (p === '/api/clips' && method === 'GET') return send(res, 200, api.clips());
+      if (p === '/api/game-items' && method === 'GET') return send(res, 200, api.gameItems ? await api.gameItems() : { weapons: {}, gadgets: {} });
       if ((m = /^\/api\/clips\/([\w-]+)$/.exec(p))) {
         if (method === 'PATCH') return send(res, 200, api.updateClip(m[1], body) || { error: 'No such clip' });
         if (method === 'DELETE') return send(res, 200, { ok: await api.removeClip(m[1]) });

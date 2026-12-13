@@ -12,7 +12,7 @@ const { parseLine } = require('../src/overlay-feed');
 const { MatchTracker } = require('../src/match-tracker');
 const { Library } = require('../src/library');
 const { placeMarkers, placeHits, markerLabel } = require('../src/clipper');
-const { run, writeJsonAtomic, readJson, ensureDir, safeName, stamp } = require('../src/util');
+const { run, writeJsonAtomic, readJson, ensureDir, safeName, stamp, HIT_DETAILS } = require('../src/util');
 
 const argv = process.argv.slice(2);
 const arg = (name, def) => {
@@ -90,7 +90,8 @@ function anonymize(h) {
     by: m.by ? alias(m.by) : m.by,
   }));
   const hits = (h.hits || []).map((x) => ({ ...x, toName: x.toMe ? 'You' : alias(x.toName), fromName: x.byMe ? 'You' : alias(x.fromName) }));
-  return { ...h, kills, markers, hits, player: { ...h.player, name: 'You' } };
+  const players = h.players ? h.players.map((p) => ({ ...p, name: p.me ? 'You' : alias(p.name) })) : h.players;
+  return { ...h, kills, markers, hits, players, player: { ...h.player, name: 'You' } };
 }
 
 // Sample footage: a dark grey scene with blocks that move and the time in the corner, so the pages
@@ -162,7 +163,9 @@ async function makeSamples(clipsDir, n, ffmpeg) {
         headshot: k.headshot, weapon: k.weapon, kind: k.kind || null, damageType: k.damageType || null, hitZone: k.hitZone || null,
         hits: k.hits || null, distance: k.distance, room: k.room || k.location || null, opening: !!k.opening, inferred: !!k.inferred,
       })),
-      hits: placeHits(h.hits, h.spans),
+      // Marked as having today's hit details, so the app does not look them up again in the logs, which
+      // would bring back the real names.
+      hits: placeHits(h.hits, h.spans), hitsV: HIT_DETAILS, players: h.players || null, deaths: h.deaths || null,
       markers, favorite: made === 1,
     });
     made++;

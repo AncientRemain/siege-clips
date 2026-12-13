@@ -134,9 +134,9 @@ test('an older clip finds its round by its kills', () => {
 test('hits get the clip time of the kill nearest to them', () => {
   const got = hitsFrom(oldClip(), round());
   assert.deepEqual(got.hits.map((x) => [x.zone, x.at]), [
-    ['upper_torso', 7], ['neck', 8], ['head', 10], ['left_calf', 11], ['right_hand', 13], ['head', 16],
-  ]);
-  assert.ok(got.hits.every((x) => !('t' in x)));
+    ['head', -32], ['upper_torso', 7], ['neck', 8], ['head', 10], ['left_calf', 11], ['right_hand', 13], ['head', 16],
+  ], 'the whole round, also long before the clip');
+  assert.ok(got.hits.every((x) => Number.isFinite(x.t)), 'each hit keeps its game time');
   assert.deepEqual(got.kills.map((k) => [k.victim, k.at, k.hitZone, k.hits]), [['A', 8, 'neck', 2], ['B', 16, 'head', 1]]);
 });
 
@@ -150,19 +150,31 @@ test('older clips are filled in from the overlay logs of their day', async () =>
     line({ type: 'phase_changed', creationTime: t0 + 1000, content: { phase: 'action' } }),
     line({ type: 'player_died', creationTime: t0 + 20000, content: { playerId: 2, instigatorPlayerId: 1, headshot: true } }),
     line({ type: 'round_ended', creationTime: t0 + 30000, content: { roundData: { index: 0 }, damageEvents: [
-      { instigatorPlayerId: 1, receiverPlayerId: 2, damageAmount: 100, remainingHealth: 0, maxHealth: 100, healthState: 'dead', damageHitZone: 'head', damageTime: t0 + 20000, damageType: 'bullet', damageTeamType: 'enemy' },
+      { instigatorPlayerId: 1, receiverPlayerId: 2, damageAmount: 100, remainingHealth: 0, preDamageHealth: 100, maxHealth: 100, healthState: 'dead', damageHitZone: 'head', damageTime: t0 + 20000, damageType: 'bullet', damageTeamType: 'enemy',
+        damageSourceLocation: { x: 0, y: 0, z: 3, roomName: { value: '2F\nPiano Room' } }, damageHitLocation: { x: 3, y: 4, z: 0, roomName: { value: '1F\nKitchen' } }, damageItemId: 77 },
     ] } }),
   ].join('\n');
-  const clip = { id: 'k', recordedAt: t0 + 12000, duration: 11, kills: [{ victim: 'Foe', headshot: true }], markers: [{ at: 8, type: 'headshot' }] };
+  const clip = { id: 'k', kind: 'auto', recordedAt: t0 + 12000, duration: 11, kills: [{ victim: 'Foe', headshot: true }], markers: [{ at: 8, type: 'headshot' }] };
   assert.ok(needsHits(clip));
-  assert.ok(!needsHits({ ...clip, hits: [] }), 'newer clips have a hit list');
-  assert.ok(!needsHits({ ...clip, hitsChecked: true }), 'looked up once');
+  assert.ok(!needsHits({ ...clip, hits: [], hitsV: 3 }), 'clips saved now have every hit detail');
+  assert.ok(needsHits({ ...clip, hits: [] }), 'clips with fewer hit details are looked up again');
+  assert.ok(!needsHits({ ...clip, kind: 'export', hits: [] }), 'an export keeps the hits it was made with');
+  assert.ok(!needsHits({ ...clip, hitsLook: 3 }), 'looked up once for these details');
+  assert.ok(needsHits({ ...clip, hits: [], hitsV: 2, hitsLook: 2 }), 'clips from before the round details are looked up again');
+  assert.ok(needsHits({ ...clip, hitsChecked: true }), 'looked up only for the first details');
   const files = [{ date: '2026-12-12', file: 'a.log' }];
   const out = await fillHits([clip], { files, readFile: async () => log });
   assert.deepEqual(out.missed, []);
   assert.equal(out.found.length, 1);
   assert.deepEqual(out.found[0].hits.map((x) => [x.zone, x.at, x.byMe]), [['head', 8, true]]);
+  const hit = out.found[0].hits[0];
+  assert.deepEqual([hit.pre, hit.fromRoom, hit.room, hit.dist, hit.elev, hit.item, hit.tt], [100, '2F\nPiano Room', '1F\nKitchen', 5.83, 'above', '77', 'enemy']);
+  assert.equal(hit.t, t0 + 20000);
   assert.equal(out.found[0].kills[0].hitZone, 'head');
+  // The round's clock, deaths and players for the damage report.
+  assert.deepEqual(out.found[0].round, { actionAt: t0 + 1000, plantAt: null });
+  assert.deepEqual(out.found[0].deaths, [{ t: t0 + 20000, victim: 2, killer: 1, hs: true }]);
+  assert.deepEqual(out.found[0].players.map((p) => [p.id, p.name, p.enemy, p.me]), [[1, 'Me', false, true], [2, 'Foe', true, false]]);
   // A day without logs is given up on; no logs at all leaves the clip for later.
   const gone = await fillHits([{ ...clip, recordedAt: Date.parse('2026-11-01T06:00:00Z') }], { files, readFile: async () => log });
   assert.deepEqual(gone, { found: [], missed: ['k'] });
@@ -172,5 +184,5 @@ test('older clips are filled in from the overlay logs of their day', async () =>
 test('a one-clip export keeps its kills and hits at the trimmed time', () => {
   const it = { in: 10, out: 30 };
   assert.deepEqual(retimeKills([{ at: 5 }, { at: 12 }, { at: 40 }, { victim: 'old' }], it, 1), [{ at: 2 }, { victim: 'old' }]);
-  assert.deepEqual(retimeHits([{ at: -8 }, { at: 0 }, { at: 20 }, { at: 31 }], it, 2).map((x) => x.at), [-5, 5]);
+  assert.deepEqual(retimeHits([{ at: -8 }, { at: 0 }, { at: 20 }, { at: 31 }], it, 2).map((x) => x.at), [-9, -5, 5, 10.5]);
 });

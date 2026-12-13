@@ -15,9 +15,10 @@ const { Clipper } = require('./clipper');
 const { Exporter } = require('./exporter');
 const { createServer } = require('./server');
 const { operatorIcon } = require('./op-icons');
+const { gameAsset, gameItems } = require('./game-assets');
 const { fillHits, needsHits } = require('./backfill');
 const { Compat } = require('./compat');
-const { runningProcesses, ensureDir } = require('./util');
+const { runningProcesses, ensureDir, HIT_DETAILS } = require('./util');
 
 const GAME_EXES = ['rainbowsix.exe', 'rainbowsix_vulkan.exe', 'rainbowsix_dx11.exe', 'rainbowsixgame.exe'];
 const OVERLAY_EXE = 'stats.cc.exe';
@@ -171,16 +172,16 @@ class Core extends EventEmitter {
     } catch {}
   }
 
-  // Hit details for clips saved before they were kept, from the stats.cc overlay's logs (about a
-  // week of games). Each clip is looked up once.
+  // Hit details for clips saved before they were kept (or before the app kept as much of them), from
+  // the stats.cc overlay's logs (about a week of games). Each clip is looked up once per version.
   async backfillHits() {
     try {
       const todo = this.library.clips.filter(needsHits);
       if (!todo.length) return;
       const { found, missed } = await fillHits(todo, { logDir: this.s().overlayLogDir, postRoll: this.s().postRoll });
       const n = this.library.amendAll([
-        ...found.map((x) => ({ ...x, hitsChecked: true })),
-        ...missed.map((id) => ({ id, hitsChecked: true })),
+        ...found.map((x) => ({ ...x, hitsChecked: true, hitsV: HIT_DETAILS, hitsLook: HIT_DETAILS })),
+        ...missed.map((id) => ({ id, hitsChecked: true, hitsLook: HIT_DETAILS })),
       ]);
       if (n && found.length) this.log('info', `Added hit details to ${found.length} older clip${found.length > 1 ? 's' : ''} from the stats.cc logs`);
     } catch (e) {
@@ -353,6 +354,8 @@ class Core extends EventEmitter {
       clipFile: (id) => { const c = this.library.get(id); return c ? c.file : null; },
       thumbFile: (id) => { const c = this.library.get(id); return c && c.thumb ? c.thumb : null; },
       operatorIcon: (slug) => operatorIcon(path.join(this.dataDir, 'icons'), slug),
+      gameAsset: (name) => gameAsset(path.join(this.dataDir, 'game-assets'), name),
+      gameItems: () => gameItems(path.join(this.dataDir, 'game-assets')),
       startExport: (spec) => this.exporter.start(spec),
       settings: () => this.s(),
       updateSettings: (patch) => this.updateSettings(patch),

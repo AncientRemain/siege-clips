@@ -8,7 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 const { EventEmitter } = require('events');
-const { run, ensureDir, safeName, stamp, sleep, moveFile, ffmpegExe } = require('./util');
+const { run, ensureDir, safeName, stamp, sleep, moveFile, ffmpegExe, HIT_DETAILS } = require('./util');
 const { RATE } = require('./audio-buffer');
 
 // Final clips are encoded on the same kind of GPU the buffer uses. gpuFrames: the frames arrive
@@ -41,8 +41,10 @@ function placeMarkers(markers, spans) {
   return out;
 }
 
-// Hits for the health counter, on the clip's timeline. Hits before the clip get a negative time (the
-// health they leave is where the clip starts); hits in a part that was cut out land on the cut.
+// The round's hits on the clip's timeline (at), for the health counter, keeping their game time (t)
+// for the damage report. Hits before the clip get a negative time (the health they leave is where
+// the clip starts), hits in a part that was cut out land on the cut and hits after the clip get a
+// time past its end.
 function placeHits(hits, spans) {
   const out = [];
   if (!spans.length) return out;
@@ -55,11 +57,10 @@ function placeHits(hits, spans) {
       if (h.t <= sp.end) { at = acc + (h.t - sp.start) / 1000; break; }
       acc += (sp.end - sp.start) / 1000;
     }
-    if (at == null) continue;
-    const { t, ...rest } = h;
-    out.push({ ...rest, at: Math.round(at * 100) / 100 });
+    if (at == null) at = acc + (h.t - spans[spans.length - 1].end) / 1000;
+    out.push({ ...h, at: Math.round(at * 100) / 100 });
   }
-  return out.sort((a, b) => a.at - b.at);
+  return out.sort((a, b) => a.at - b.at || a.t - b.t);
 }
 
 function markerLabel(m) {
@@ -226,6 +227,9 @@ class Clipper extends EventEmitter {
           hits: k.hits || null, distance: k.distance, room: k.room || k.location || null, opening: !!k.opening, inferred: !!k.inferred,
         })),
         hits: placeHits(h.hits, spans),
+        hitsV: HIT_DETAILS,
+        players: h.players || null,
+        deaths: h.deaths || null,
         markers,
         favorite: false,
       };

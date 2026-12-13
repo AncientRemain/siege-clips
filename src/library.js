@@ -79,7 +79,8 @@ class Library extends EventEmitter {
     for (const { id, ...patch } of patches) {
       const c = this.get(id);
       if (!c) continue;
-      for (const k of ['hits', 'kills', 'hitsChecked']) if (k in patch) c[k] = patch[k];
+      for (const k of ['hits', 'kills', 'players', 'deaths', 'hitsChecked', 'hitsV', 'hitsLook']) if (k in patch) c[k] = patch[k];
+      if (patch.round && typeof patch.round === 'object') c.round = { ...(c.round || {}), ...patch.round };
       n++;
     }
     if (!n) return 0;

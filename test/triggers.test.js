@@ -37,7 +37,13 @@ test('a knife kill is clipped on its own, with the round\'s hits', () => {
   assert.equal(h.kills[0].weapon, 'Melee');
   assert.equal(h.kills[0].kind, 'melee');
   assert.equal(h.kills[0].operator, 'Ash');
-  assert.equal(h.hits.length, 2); // the third is outside the clip
+  // The whole round for the damage report: its hits, deaths, players with their guns and its clock.
+  assert.equal(h.hits.length, 3);
+  assert.deepEqual(h.deaths.map((d) => [d.victim, d.killer]), [[3, 1], [4, 2]]);
+  assert.deepEqual(h.players.map((p) => [p.id, p.enemy, p.me]), [[1, false, true], [2, false, false], [3, true, false], [4, true, false]]);
+  assert.deepEqual(h.players[0].guns, [{ name: 'R4-C', att: [] }, { name: 'M45 MEUSOC', att: [] }]);
+  assert.equal(h.round.actionAt, 2000);
+  assert.equal(h.round.plantAt, null);
 });
 
 test('gadget kills are named after the gadget', () => {
@@ -62,9 +68,9 @@ test('named players only count when you kill them, if asked', () => {
   assert.equal(round(t, [hit(2, 4, 20000, 'bullet', 0)], [[4, 2, 20000]]).length, 0);
 });
 
-test('hits before the clip start before zero, hits in a cut land on the cut', () => {
+test('hits before the clip start before zero, hits in a cut land on the cut, later ones go past the end', () => {
   const spans = [{ start: 10000, end: 15000 }, { start: 30000, end: 35000 }];
   const out = placeHits([{ t: 8000, hp: 80 }, { t: 12000, hp: 50 }, { t: 20000, hp: 30 }, { t: 31000, hp: 0 }, { t: 40000, hp: 0 }], spans);
-  assert.deepEqual(out.map((x) => x.at), [-2, 2, 5, 6]);
-  assert.equal(out[0].t, undefined);
+  assert.deepEqual(out.map((x) => x.at), [-2, 2, 5, 6, 15]);
+  assert.deepEqual(out.map((x) => x.t), [8000, 12000, 20000, 31000, 40000], 'each hit keeps its game time for the damage report');
 });

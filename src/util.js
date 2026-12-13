@@ -21,6 +21,29 @@ function cleanRoom(s) {
   return String(s || '').replace(/\s*\n\s*/g, ' ').trim();
 }
 
+// Game text sometimes arrives as UTF-8 bytes kept in the U+FF80-U+FFFF range; stats.cc turns it back
+// into the letters it was, and so does this.
+function fixText(s) {
+  const text = String(s == null ? '' : s);
+  if (!/[ﾀ-￿]/.test(text)) return text;
+  const bytes = [];
+  for (const ch of text) {
+    const cp = ch.codePointAt(0);
+    if (cp >= 0xff80 && cp <= 0xffff) bytes.push(cp - 0xff00);
+    else bytes.push(...Buffer.from(ch, 'utf8'));
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
+
+// A room as stats.cc's damage report shows it: "2F\nMaster Bedroom" when the first line is a floor
+// (2F, B, B1, RF, EXT), else the name on one line.
+const FLOOR = /^(EXT|RF|B\d?|\d+F)$/i;
+function roomText(s) {
+  const lines = fixText(s).split('\n').map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return null;
+  return lines.length > 1 && FLOOR.test(lines[0]) ? `${lines[0].toUpperCase()}\n${lines.slice(1).join(' ')}` : lines.join(' ');
+}
+
 function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true });
   return dir;
@@ -145,7 +168,14 @@ function fmtDuration(sec) {
   return `${m}:${pad2(sec % 60)}`;
 }
 
+// What a clip's saved hits hold (the clip's hitsV): 1 = zone, damage and health left; 2 = also the
+// health before, both players' rooms, their distance and height, and your weapon; 3 = every hit of
+// the round with its time and source, the round's players (with their guns), its deaths and its
+// clock, all that stats.cc's damage report uses. Older clips are brought up to date from the
+// stats.cc logs while those still have their round (src/backfill.js).
+const HIT_DETAILS = 3;
+
 module.exports = {
-  sleep, titleCase, cleanRoom, ensureDir, writeJsonAtomic, readJson, moveFile, weaponName, safeName, stamp, run, runningProcesses, fmtDuration, pad2,
-  lowerPriority, ffmpegExe,
+  sleep, titleCase, cleanRoom, fixText, roomText, ensureDir, writeJsonAtomic, readJson, moveFile, weaponName, safeName, stamp, run, runningProcesses, fmtDuration, pad2,
+  lowerPriority, ffmpegExe, HIT_DETAILS,
 };

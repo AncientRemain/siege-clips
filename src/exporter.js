@@ -12,17 +12,15 @@ const FADE = 0.25;
 const r2 = (x) => Math.round(x * 100) / 100;
 
 // A one-clip export keeps its kills and hits, moved to the trimmed part's time. Kills outside the
-// trim are left out; hits keep up to 15 s before it (they set the health the counter starts at).
-// Kills of older clips carry no time and stay as they are.
+// trim are left out; every hit stays (the damage report shows the whole round, and hits before the
+// trim set the health the counter starts at). Kills of older clips carry no time and stay as they are.
 function retimeKills(kills, it, speed) {
   return (kills || [])
     .filter((k) => k.at == null || (k.at >= it.in && k.at <= it.out))
     .map((k) => (k.at == null ? k : { ...k, at: r2((k.at - it.in) / speed) }));
 }
 function retimeHits(hits, it, speed) {
-  return (hits || [])
-    .filter((x) => x.at >= it.in - 15 && x.at <= it.out)
-    .map((x) => ({ ...x, at: r2((x.at - it.in) / speed) }));
+  return (hits || []).map((x) => ({ ...x, at: r2((x.at - it.in) / speed) }));
 }
 
 function atempoChain(speed) {
@@ -243,7 +241,8 @@ class Exporter extends EventEmitter {
       round: items.length === 1 ? first.round : null,
       player: items.length === 1 ? first.player : null,
       kills: items.length === 1 ? retimeKills(first.kills, items[0], speed) : [],
-      ...(items.length === 1 && Array.isArray(first.hits) ? { hits: retimeHits(first.hits, items[0], speed) } : {}),
+      ...(items.length === 1 && Array.isArray(first.hits) ? { hits: retimeHits(first.hits, items[0], speed), hitsV: first.hitsV || 1 } : {}),
+      ...(items.length === 1 && first.players ? { players: first.players, deaths: first.deaths || null } : {}),
       markers,
       sourceIds: items.map((it) => it.clip.id),
       favorite: false,
