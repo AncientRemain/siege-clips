@@ -112,19 +112,24 @@ Kills are listed like the in-game kill feed: your operator, the gun or gadget, a
 you killed, with the distance, where it hit and whether it was the opening kill. Click one to jump
 to it.
 
-**Hits** draws where your hits landed and where you were hit on two figures, like stats.cc's
-after-match report: head, body and legs counts beside each, the parts that were hit lit by how
-often, and killing hits in gold, with the damage dealt and taken. Hover a part for its count. Neck
-hits are not headshots in the game, so the neck is its own part and counts with the body.
+The **Damage Report** is stats.cc's in-game damage report for the clip's round: a row for each
+player you fought, with the damage you dealt (left) and took (right), stats.cc's figure with the
+hits on the head, body and legs (the killing hit in red), who killed whom, their operator and name,
+and a picture of the weapon or gadget. DMG CONVERTED is how much of your damage went into enemies
+who died. Point at a row for its breakdown: who won the duel, who hit first and how fast the other
+hit back, both players' health over time with the round clock, and every hit you dealt and took
+with the gun and its attachments, the rooms, the distance and the height. Click a row to play that
+fight, or a hit on the chart to play that hit. The weapon pictures and names come from stats.cc.
 
 While the clip plays, the enemy you are fighting is shown on the right side of the video with their
 health, from the round's damage events (the heart button hides it). This is for watching clips
 back only: the overlay reports damage when a round ends, never during it, and showing an enemy's
 health in a live round would be an unfair advantage.
 
-Clips saved before 1.2 had no hit details. When the app starts it fills them in from the stats.cc
-overlay's logs, which keep about a week of games: each clip's round is found by its kills (same
-victims at the same moment). Older clips show their headshots only.
+Clips saved before 1.5 kept only part of their round. When the app starts it fills in the rest
+from the stats.cc overlay's logs, which keep about a week of games: each clip's round is found by
+its kills (same victims at the same moment). Clips the logs no longer cover keep what they were
+saved with.
 
 The library groups clips by day and match; each card shows your operator, the weapon and the
 operators you killed. The toolbar shows the space the clips take.
